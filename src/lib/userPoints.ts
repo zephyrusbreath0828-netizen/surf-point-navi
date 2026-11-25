@@ -1,5 +1,6 @@
 /**
- * ユーザー登録ポイントのメタ情報管理(localStorage)。
+ * v1のユーザー登録ポイントのメタ情報管理(localStorage)。
+ * v2の新規投稿はcloud.ts経由でSupabaseへ保存し、ここは旧データ移行元として維持する。
  *
  * - ポイント本体は既存の ssn.points.v2(SurfPoint 型そのまま)に保存
  * - 登録日時・コメントなど拡張メタはここに分離(将来Supabaseへ移行する際は

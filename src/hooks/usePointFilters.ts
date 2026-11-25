@@ -19,6 +19,8 @@ export function usePointFilters(ranked: Ranked[], hasLocation: boolean) {
   const [maxDist, setMaxDist] = useState<DistLimit>(200);
   const [sort, setSort] = useState<SortKey>('score');
   const [limit, setLimit] = useState<ViewLimit>(20);
+  const [sources, setSources] = useState({ standard: true, public: true, friends: true, private: true });
+  const toggleSource = useCallback((key: keyof typeof sources) => setSources((s) => ({ ...s, [key]: !s[key] })), []);
 
   const setRegionAndResetPref = useCallback((v: string) => {
     setRegion(v);
@@ -31,7 +33,8 @@ export function usePointFilters(ranked: Ranked[], hasLocation: boolean) {
     setPref('all');
     setMaxDist(200);
     setSort('score');
-    setLimit(10);
+    setLimit(20);
+    setSources({ standard: true, public: true, friends: true, private: true });
   }, []);
 
   const filtered = useMemo(() => {
@@ -52,6 +55,8 @@ export function usePointFilters(ranked: Ranked[], hasLocation: boolean) {
 
     const distActive = maxDist > 0 && hasLocation;
     const matched = byTerm.filter((r) => {
+      const source = r.point.cloud?.visibility ?? 'standard';
+      if (!sources[source]) return false;
       if (region !== 'all' && r.point.region !== region) return false;
       if (pref !== 'all' && r.point.prefecture !== pref) return false;
       if (distActive && (r.dist == null || r.dist > maxDist)) return false;
@@ -65,7 +70,7 @@ export function usePointFilters(ranked: Ranked[], hasLocation: boolean) {
     else sorted.sort((a, b) => a.point.name.localeCompare(b.point.name, 'ja'));
 
     return sorted;
-  }, [ranked, q, region, pref, maxDist, hasLocation, sort]);
+  }, [ranked, q, region, pref, maxDist, hasLocation, sort, sources]);
 
   const activeCount =
     (q.trim() ? 1 : 0) +
@@ -73,7 +78,7 @@ export function usePointFilters(ranked: Ranked[], hasLocation: boolean) {
     (pref !== 'all' ? 1 : 0) +
     (maxDist !== 200 ? 1 : 0) +
     (sort !== 'score' ? 1 : 0) +
-    (limit !== 20 ? 1 : 0);
+    (limit !== 20 ? 1 : 0) + Object.values(sources).filter((enabled) => !enabled).length;
 
   return {
     q, setQ,
@@ -83,6 +88,7 @@ export function usePointFilters(ranked: Ranked[], hasLocation: boolean) {
     sort, setSort,
     limit, setLimit,
     filtered,
+    sources, toggleSource,
     activeCount,
     reset,
   };

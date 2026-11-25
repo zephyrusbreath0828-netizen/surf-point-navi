@@ -2,7 +2,10 @@
 import { evaluatePoint, bestHourIdx, forecastAt } from '../src/lib/score.ts';
 import { loadPointsForCheck } from './load-points.ts';
 import { letterToDeg } from '../src/lib/format.ts';
-import type { Forecast, PointData, SurfPoint } from '../src/lib/types.ts';
+import type { Forecast, PointData, SurfPoint } from '../src/types.ts';
+import assert from 'node:assert/strict';
+import { buildTideInfo, tideBand } from '../src/lib/tide.ts';
+import { normalizePoint } from '../src/lib/normalize.ts';
 
 const POINTS = loadPointsForCheck();
 const ikumi = POINTS.find((p) => p.id === 'ikumi')!;
@@ -84,6 +87,7 @@ const pd: PointData = {
     waveHeight: Array(48).fill(1.0),
     waveDir: Array(48).fill(letterToDeg(ikumi.goodSwell[0])),
     wavePeriod: Array(48).fill(8),
+    seaLevel: Array.from({ length: 48 }, (_, i) => Math.sin(i * Math.PI / 6)),
   },
 };
 for (let h = 12; h <= 15; h++) pd.series.windDir[h] = letterToDeg(ikumi.goodWind[0])!; // 昼だけ良い風
@@ -91,3 +95,15 @@ const bi = bestHourIdx(pd, ikumi);
 console.log('bestHour =', bi != null ? pd.series.time[bi] : null, '(12〜15時のいずれかであるべき)');
 console.log('08時の評価 =', evaluatePoint(ikumi, forecastAt(pd, 8))?.score, '(低いはず)');
 console.log('13時の評価 =', evaluatePoint(ikumi, forecastAt(pd, 13))?.score, '(高いはず)');
+assert(bi != null && bi >= 12 && bi <= 15, 'best hour stays in the favorable interval');
+assert(evaluatePoint(ikumi, forecastAt(pd, 13)).score > evaluatePoint(ikumi, forecastAt(pd, 8)).score);
+const tide = buildTideInfo(pd.series, 8, new Date('2026-11-25T00:00:00Z'));
+assert.equal(tide.current, pd.series.seaLevel[8]);
+assert(tide.extremes.some((e) => e.type === 'high') && tide.extremes.some((e) => e.type === 'low'));
+assert.equal(tide.trend, 'falling');
+assert(tide.nextExtreme && tide.level01 != null && tide.level01 >= 0 && tide.level01 <= 1);
+assert.equal(tideBand(0), 'low'); assert.equal(tideBand(1), 'high');
+assert.equal(POINTS.length, 420); assert.equal(new Set(POINTS.map((p) => p.id)).size, 420);
+assert.equal(normalizePoint({ ...ikumi, region: 'japan-shikoku' })?.region, 'japan-shikoku', 'cached region survives reload');
+assert.equal(normalizePoint({ ...ikumi, region: 'custom' }, 'japan-kanto')?.region, 'japan-kanto', 'pack region overrides cached field');
+console.log('ASSERTIONS: best hour, score ordering, tide current/trend/extremes/range, 420 unique points and reload region preservation verified.');

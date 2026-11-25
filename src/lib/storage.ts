@@ -12,7 +12,7 @@ export function loadPoints(): SurfPoint[] {
     if (raw) {
       const arr = JSON.parse(raw);
       if (Array.isArray(arr) && arr.length > 0) {
-        const pts = arr.map((x) => normalizePoint(x)).filter((x): x is SurfPoint => x != null);
+        const pts = arr.filter((x) => !x?.cloud).map((x) => normalizePoint(x)).filter((x): x is SurfPoint => x != null);
         if (pts.length > 0) return pts;
       }
     }
@@ -22,9 +22,25 @@ export function loadPoints(): SurfPoint[] {
   return loadAllPoints();
 }
 
+/** v2: standard-point local tuning stays separate from the untouched v1 migration backup. */
+export function loadStandardPoints(): SurfPoint[] {
+  const standard = loadAllPoints();
+  try {
+    const raw = localStorage.getItem('ssn.standard.v2');
+    const saved = raw ? JSON.parse(raw) : loadPoints();
+    if (!Array.isArray(saved)) return standard;
+    const byId = new Map(saved.map((p: unknown) => normalizePoint(p)).filter((p): p is SurfPoint => !!p).map((p) => [p.id, p]));
+    return standard.map((p) => byId.get(p.id) ?? p);
+  } catch { return standard; }
+}
+export function saveStandardPoints(points: SurfPoint[]): void {
+  const ids = new Set(loadAllPoints().map((p) => p.id));
+  try { localStorage.setItem('ssn.standard.v2', JSON.stringify(points.filter((p) => ids.has(p.id) && !p.cloud))); } catch { /* local tuning only */ }
+}
+
 export function savePoints(points: SurfPoint[]): void {
   try {
-    localStorage.setItem(POINTS_KEY, JSON.stringify(points));
+    localStorage.setItem(POINTS_KEY, JSON.stringify(points.filter((p) => !p.cloud)));
   } catch {
     /* 保存できなくても動作は続行 */
   }
@@ -49,7 +65,9 @@ export function loadForecastCache(): ForecastCache | null {
 
 export function saveForecastCache(c: ForecastCache): void {
   try {
-    localStorage.setItem(CACHE_KEY, JSON.stringify(c));
+    const standardIds = new Set(loadAllPoints().map((p) => p.id));
+    const data = Object.fromEntries(Object.entries(c.data).filter(([id]) => standardIds.has(id)));
+    localStorage.setItem(CACHE_KEY, JSON.stringify({ ...c, data }));
   } catch {
     /* 容量オーバー等は無視 */
   }

@@ -15,6 +15,8 @@ export type DirLetter =
  * level / bottom はJSONでは省略可能(デフォルト: beginner / sand)。
  */
 export interface SurfPoint {
+  /** クラウド由来のみ。localStorageには保存しない。 */
+  cloud?: { createdBy: string; visibility: 'private' | 'friends' | 'public'; comment: string; creatorName: string; createdAt: string };
   id: string;
   name: string;
   prefecture: string;

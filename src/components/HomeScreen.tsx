@@ -9,6 +9,7 @@ import type { PointFilters, DistLimit, SortKey, ViewLimit } from '../hooks/usePo
 import { StarRating } from './StarRating.tsx';
 import { ScoreRing } from './ScoreRing.tsx';
 import { IconPin, IconRefresh } from './icons.tsx';
+import type { CloudState } from '../hooks/useCloud.ts';
 
 function windChipClass(tag: Evaluation['windTag']): string {
   if (tag === 'off' || tag === 'side-off') return 'bg-lagoon-500/10 text-lagoon-600';
@@ -167,7 +168,8 @@ function FilterPanel({ ranked, filters, geoStatus, onLocate }: {
   );
 }
 
-export function HomeScreen({ ranked, filters, status, stale, lastFetched, refreshing, onRefresh, onOpen, geoStatus, onLocate, debug }: {
+export function HomeScreen({ ranked, filters, status, stale, lastFetched, refreshing, onRefresh, onOpen, geoStatus, onLocate, debug, cloud }: {
+  cloud: CloudState;
   ranked: Ranked[];
   filters: PointFilters;
   status: 'loading' | 'ok' | 'error';
@@ -206,7 +208,7 @@ export function HomeScreen({ ranked, filters, status, stale, lastFetched, refres
   const shown = filters.limit === 0 || moreOpen ? filtered : filtered.slice(0, filters.limit);
 
   return (
-    <div className="pb-24">
+    <div className="pb-6">
       <header
         className="relative overflow-hidden bg-cover bg-center text-white px-5 pt-6 pb-9 rounded-b-3xl"
         style={{ backgroundImage: `linear-gradient(rgba(7,25,40,0.55), rgba(7,25,40,0.78)), url(${heroWave})` }}
@@ -254,6 +256,19 @@ export function HomeScreen({ ranked, filters, status, stale, lastFetched, refres
             </button>
           </section>
         )}
+
+        <section className="bg-white rounded-2xl border border-sand-300/60 p-4 space-y-3">
+          <h2 className="text-sm font-bold text-ocean-950">検索対象</h2>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            {([['standard', '標準ポイント'], ['public', '公開ポイント'], ['friends', '友人公開ポイント'], ['private', '自分の非公開ポイント']] as const).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2"><input type="checkbox" checked={filters.sources[key]} onChange={() => filters.toggleSource(key)} className="accent-ocean-900" />{label}</label>
+            ))}
+          </div>
+          <p className="text-xs text-neutral-500" role="status">
+            {!cloud.configured ? 'クラウド未設定：標準ポイントを利用できます。' : cloud.authLoading ? 'ログインを確認中…' : cloud.loading ? '共有ポイントを確認中…' : cloud.user ? 'ログイン中：閲覧が許可されたポイントを表示します。' : 'ゲスト：標準・全体公開ポイントを閲覧できます。投稿は設定からログインしてください。'}
+          </p>
+          {cloud.error && <p role="alert" className="text-xs text-coral-500">{cloud.error}</p>}
+        </section>
 
         {/* 検索バー + フィルタ折りたたみ(デフォルト閉) */}
         <section className="space-y-2.5">

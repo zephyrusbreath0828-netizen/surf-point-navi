@@ -13,7 +13,6 @@ import { useManageFilters, type DistLimit, type KindFilter, type ManageSortKey, 
 import { scoreColor } from './MapScreen.tsx';
 import { PointForm } from './PointForm.tsx';
 import { IconPin, IconPlus, IconTrash } from './icons.tsx';
-import { APP_VERSION } from '../lib/version.ts';
 
 const selectCls = 'w-full bg-white border border-sand-300 rounded-xl px-2.5 py-2 text-sm text-ocean-950 appearance-none';
 
@@ -86,7 +85,7 @@ function StatusBadge({ s, onClick }: { s: PointStatus; onClick: () => void }) {
   );
 }
 
-export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeStatus, onChangeStatuses, onClearStatuses, geoLoc, onSaveAll, initialEdit, geoStatus, onLocate }: {
+export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeStatus, onChangeStatuses, onClearStatuses, geoLoc, onSaveAll, initialEdit, geoStatus, onLocate, onAdd }: {
   points: SurfPoint[];
   rankedAll: Ranked[];
   statuses: Record<string, PointStatus>;
@@ -99,6 +98,7 @@ export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeSt
   initialEdit?: string;
   geoStatus: 'idle' | 'loading' | 'ok' | 'error';
   onLocate: () => void;
+  onAdd: () => void;
 }) {
   const [editing, setEditing] = useState<SurfPoint | 'new' | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -131,7 +131,7 @@ export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeSt
 
   const reset = () => {
     if (window.confirm('全ポイントをパックJSONの初期状態に戻します。よろしいですか?')) {
-      clearUserMeta();
+      // 旧ユーザー登録の移行元メタ情報は消さない。
       onClearStatuses();
       onSaveAll(loadAllPoints());
     }
@@ -163,7 +163,7 @@ export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeSt
   const prefs = useMemo(() => prefecturesFor(rankedAll, filters.region), [rankedAll, filters.region]);
 
   return (
-    <div className="pb-24">
+    <div className="pb-6">
       <header className="bg-gradient-to-br from-ocean-950 via-ocean-900 to-ocean-700 text-white px-5 pt-6 pb-10 rounded-b-3xl">
         <p className="text-[10px] tracking-[0.25em] text-foam-200/80 font-display font-bold">MY POINTS</p>
         <h1 className="text-2xl font-black mt-1">ポイント管理</h1>
@@ -374,7 +374,7 @@ export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeSt
         )}
 
         <button
-          onClick={() => setEditing('new')}
+          onClick={onAdd}
           className="w-full rounded-2xl border-2 border-dashed border-sand-300 py-3.5 text-ocean-700 font-bold text-sm flex items-center justify-center gap-1.5 active:bg-sand-50"
         >
           <IconPlus className="w-4 h-4" />
@@ -416,7 +416,7 @@ export function ManageScreen({ points, rankedAll, statuses, userMeta, onChangeSt
         <p className="text-[11px] text-neutral-400 leading-relaxed">
           緯度・経度は海岸付近の値を入れてください(予報は0.05°グリッドの海洋モデルから取得します)。設定はこのブラウザ内にのみ保存されます。
         </p>
-        <p className="text-[11px] text-neutral-400 pt-2">surf-point-navi v{APP_VERSION}</p>
+        {/* バージョン表示は共通フッターに集約。 */}
       </main>
 
       {editing && (

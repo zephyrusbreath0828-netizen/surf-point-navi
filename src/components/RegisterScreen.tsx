@@ -6,6 +6,10 @@ import { REGIONS, prefsForRegion } from '../lib/regions.ts';
 import { haversineKm, fmtKm } from '../lib/distance.ts';
 import { SHIKOKU_CENTER } from './MapScreen.tsx';
 import { IconCamera } from './icons.tsx';
+import type { Visibility } from '../lib/cloud.ts';
+import type { CloudState } from '../hooks/useCloud.ts';
+import { VisibilityPicker } from './VisibilityPicker.tsx';
+import { LoginNotice } from './CloudScreens.tsx';
 
 export interface RegisterInput {
   name: string;
@@ -14,6 +18,7 @@ export interface RegisterInput {
   lat: number;
   lon: number;
   comment: string;
+  visibility: Visibility;
 }
 
 type Coord = { lat: number; lon: number };
@@ -47,9 +52,10 @@ function Recenter({ coord }: { coord: Coord | null }) {
   return null;
 }
 
-export function RegisterScreen({ points, onSave }: {
+export function RegisterScreen({ points, onSave, cloud }: {
   points: import('../types.ts').SurfPoint[];
-  onSave: (input: RegisterInput) => void;
+  onSave: (input: RegisterInput) => Promise<unknown>;
+  cloud: CloudState;
 }) {
   const [photoName, setPhotoName] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
@@ -62,7 +68,14 @@ export function RegisterScreen({ points, onSave }: {
   const [prefecture, setPrefecture] = useState('');
   const [comment, setComment] = useState('');
   const [done, setDone] = useState(false);
+  const [visibility, setVisibility] = useState<Visibility>('private');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const fileSequence = useRef(0);
+  const saveLock = useRef(false);
+  useEffect(() => () => { fileSequence.current++; }, []);
+  useEffect(() => () => { if (photoUrl) URL.revokeObjectURL(photoUrl); }, [photoUrl]);
 
   /** 選択座標から500m以内の既存ポイント(重複警告) */
   const nearby = useMemo(() => {
@@ -90,11 +103,14 @@ export function RegisterScreen({ points, onSave }: {
     setRegion('');
     setPrefecture('');
     setComment('');
+    setVisibility('private');
     if (fileRef.current) fileRef.current.value = '';
   };
 
   const handleFile = async (file: File | undefined) => {
     if (!file) return;
+    const seq = ++fileSequence.current;
+    setCoord(null);
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     setPhotoUrl(URL.createObjectURL(file));
     setPhotoName(file.name);
@@ -104,6 +120,7 @@ export function RegisterScreen({ points, onSave }: {
     try {
       // EXIF GPS のみを読み取る(画像データ自体は保存しない)
       const g = await exifr.gps(file);
+      if (seq !== fileSequence.current) return;
       if (g && Number.isFinite(g.latitude) && Number.isFinite(g.longitude)) {
         setCoord({ lat: g.latitude, lon: g.longitude });
         setGpsFrom('exif');
@@ -112,34 +129,30 @@ export function RegisterScreen({ points, onSave }: {
         setGpsWarn(true);
       }
     } catch {
-      setGpsFrom(null);
-      setGpsWarn(true);
+      if (seq === fileSequence.current) { setGpsFrom(null); setGpsWarn(true); }
     } finally {
-      setBusy(false);
+      if (seq === fileSequence.current) { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
     }
   };
 
-  const canSubmit = name.trim() !== '' && region !== '' && prefecture !== '' && coord != null;
+  const canSubmit = !!cloud.user && !busy && !saving && name.trim() !== '' && region !== '' && prefecture !== '' && coord != null;
 
-  const submit = () => {
-    if (!canSubmit || !coord) return;
-    onSave({
-      name: name.trim().slice(0, 30),
-      prefecture,
-      region,
-      lat: coord.lat,
-      lon: coord.lon,
-      comment: comment.trim(),
-    });
-    setDone(true);
-    reset();
+  const submit = async () => {
+    if (!canSubmit || !coord || saveLock.current) return;
+    saveLock.current = true;
+    setSaving(true); setError(null); setDone(false);
+    try {
+      await onSave({ name: name.trim().slice(0, 30), prefecture, region, lat: coord.lat, lon: coord.lon, comment: comment.trim(), visibility });
+      setDone(true); reset();
+    } catch (e) { setError(e && typeof e === 'object' && 'message' in e ? String(e.message) : '保存に失敗しました。入力内容は保持しています。'); }
+    finally { saveLock.current = false; setSaving(false); }
   };
 
   const prefs = region ? prefsForRegion(region) : [];
   const center: [number, number] = coord ? [coord.lat, coord.lon] : SHIKOKU_CENTER;
 
   return (
-    <div className="pb-24">
+    <div className="pb-6">
       <header className="bg-gradient-to-br from-ocean-950 via-ocean-900 to-ocean-700 text-white px-5 pt-6 pb-10 rounded-b-3xl">
         <p className="text-[10px] tracking-[0.25em] text-foam-200/80 font-display font-bold">REGISTER</p>
         <h1 className="text-2xl font-black mt-1">ポイント登録</h1>
@@ -149,15 +162,19 @@ export function RegisterScreen({ points, onSave }: {
       </header>
 
       <main className="px-4 -mt-6 relative space-y-4 pb-4">
+        {!cloud.user && <LoginNotice cloud={cloud} />}
+        <fieldset disabled={!cloud.user || saving || cloud.authLoading} className="space-y-4 disabled:opacity-60">
+        {cloud.error && <p role="alert" className="rounded-xl bg-white p-3 text-sm text-coral-500">{cloud.error}</p>}
+        {error && <p role="alert" className="rounded-xl bg-white border border-coral-500 p-3 text-sm text-coral-500">{error}</p>}
         {done && (
           <section className="bg-white rounded-2xl border border-lagoon-500/40 p-4 text-sm font-bold text-lagoon-600">
-            登録しました。ホーム・地図・ランキングに反映されています。
+            Supabaseへの保存が完了しました。ホーム・地図・ランキングは同期後に反映されます。
           </section>
         )}
 
         {/* 1. 写真選択 */}
         <section className="bg-white rounded-2xl border border-sand-300/60 shadow-sm p-4 space-y-3">
-          <h2 className="font-bold text-sm text-ocean-950">1. 写真を選択</h2>
+          <h2 className="font-bold text-sm text-ocean-950">1. 写真を選択（任意）</h2>
           <input
             ref={fileRef}
             type="file"
@@ -289,6 +306,7 @@ export function RegisterScreen({ points, onSave }: {
           </p>
         </section>
 
+        <section className="bg-white rounded-2xl border border-sand-300/60 p-4"><VisibilityPicker value={visibility} onChange={setVisibility} disabled={saving} /></section>
         <button
           onClick={submit}
           disabled={!canSubmit}
@@ -296,12 +314,13 @@ export function RegisterScreen({ points, onSave }: {
             canSubmit ? 'bg-ocean-900 text-white active:scale-[0.99]' : 'bg-sand-100 text-neutral-400'
           }`}
         >
-          この位置でポイントを登録
+          {saving ? 'Supabaseへ保存中…' : 'この位置でポイントを登録'}
         </button>
 
         <p className="text-[10px] text-neutral-400 leading-relaxed px-1">
-          登録したポイントはこのブラウザ内(localStorage)にのみ保存されます。写真はEXIF読取後ただちに破棄され、どこにも保存されません。
+          ポイント情報のみSupabaseへ保存します。写真は端末内でEXIFを解析し、登録後にプレビューを破棄します。画像データは送信・保存しません。
         </p>
+        </fieldset>
       </main>
     </div>
   );

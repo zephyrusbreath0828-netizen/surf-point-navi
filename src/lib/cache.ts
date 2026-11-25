@@ -42,7 +42,7 @@ export function loadRankCache(): RankCache | null {
 export function saveRankCache(ranked: Ranked[], fetchedAt: number): void {
   try {
     const items: RankSnapshot[] = ranked
-      .filter((r) => r.ev != null)
+      .filter((r) => r.ev != null && !r.point.cloud)
       .map((r) => ({ id: r.point.id, score: r.ev!.score, stars: r.ev!.stars, label: r.ev!.label }));
     localStorage.setItem(RANK_KEY, JSON.stringify({ fetchedAt, items } satisfies RankCache));
   } catch {

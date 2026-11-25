@@ -37,7 +37,7 @@ export function normalizePoint(raw: unknown, region = ''): SurfPoint | null {
     id: typeof p.id === 'string' && p.id ? p.id : genId(),
     name: String(p.name ?? '無名ポイント').slice(0, 30),
     prefecture: String(p.prefecture ?? '').slice(0, 12),
-    region,
+    region: region || (typeof p.region === 'string' ? p.region : 'custom'),
     lat,
     lon,
     goodWind: dirList(p.goodWind),

@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePoint } from '../src/lib/normalize.ts';
-import type { SurfPoint } from '../src/lib/types.ts';
+import type { SurfPoint } from '../src/types.ts';
 
 export function loadPointsForCheck(): SurfPoint[] {
   const dir = new URL('../src/data/packs/', import.meta.url).pathname;

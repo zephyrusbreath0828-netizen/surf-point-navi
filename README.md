@@ -6,8 +6,10 @@
 ポイントデータは**地方別の JSON ファイル**で管理され、四国から全国・海外へそのまま拡張できる構造です。
 
 - 技術: React + TypeScript + Vite + Tailwind CSS v4 + Leaflet / react-leaflet + PWA(手書き Service Worker)
-- バックエンド不要 / ポイント・現在地・予報キャッシュはブラウザの localStorage に保存
+- **Version v2.0.0** / Supabase Database + Supabase Auth（Googleログイン）
+- ユーザー投稿はSupabaseへ保存。標準ポイントの調整・現在地・標準ポイントの予報キャッシュのみlocalStorageに保存。共有ポイント・共有ランキングは永続キャッシュしません。認証セッションはSupabase SDKがブラウザ内で管理します。
 - 予報 API: [Open-Meteo](https://open-meteo.com/)(気象 API + Marine API / CC BY 4.0)
+- 開発・検証環境: Node.js 22以上を推奨（テストでNode標準のTypeScript型消去を使用）
 - 地図: OpenStreetMap タイル + React-Leaflet
 
 ## 機能
@@ -16,8 +18,11 @@
 |------|------|
 | ホーム | 今日のおすすめランキング(1〜3位をカード、4位以降はリスト)。総合評価・星評価・風/波のサマリー・一言コメント+**現在地からの直線距離** |
 | ポイント詳細 | 総合評価(スコア+星)、現在予報(風向・風速・波高・うねり方向・気温)、本日の推移チャート(6〜19時の波高/風速+ベストタイム)、評価理由のコメント |
-| 地図 | 全ポイントをマーカー表示(**評価点で色分け: 90+緑 / 70〜89青 / 50〜69黄 / 〜49赤**)、現在地(青+精度円)。マーカークリックで詳細へ。Geolocation 失敗時は四国中央を初期中心に表示 |
-| ポイント管理 | 追加・編集・削除。名称/都道府県/緯度/経度 + 良い風向・悪い風向・良いうねり方向(16方位から複数選択)+ なじみサイズ + レベル帯 + 底質 |
+| 地図 | ホームと同じ検索条件・共有範囲で絞り込んだポイントをマーカー表示(**評価点で色分け: 90+緑 / 70〜89青 / 50〜69黄 / 〜49赤**)、現在地(青+精度円)。マーカークリックで詳細へ。Geolocation 失敗時は四国中央を初期中心に表示 |
+| 登録 | Googleログイン必須。写真のEXIF GPSまたは地図で位置指定。公開範囲は「自分のみ」が既定。写真は端末内で解析・一時プレビューのみ、投稿成功・画面終了で破棄 |
+| マイポイント | 自分の投稿一覧。ポイント名・コメント・公開範囲を編集、自分の投稿のみ削除。旧ブラウザ登録点を明示的に「自分のみ」で移行 |
+| 設定・友人 | Googleログイン／ログアウト、表示名、ユーザー検索→申請→承認／拒否、友人解除、Version v2.0.0 |
+| 標準ポイント管理 | 設定画面から開く既存管理画面。標準データの条件編集・非表示・一括操作・地図確認を維持。新規追加はクラウド登録画面へ集約 |
 
 ## ポイントデータの構造(地方別 JSON)
 
@@ -108,7 +113,7 @@ npm install
 npm run dev        # ローカル開発
 npm run typecheck  # 型チェックのみ
 npm run build      # 型チェック + 本番ビルド(dist/)
-npm run build:demo # 全 JS/CSS を 1 ファイルにインライン化したデモ(dist-demo/)
+npm run build:demo # 全 JS/CSS を 1 ファイルにインライン化したデモ(dist-demo/)。Google認証・PWAの本番配備にはdist/を使用
 ```
 
 検証スクリプト:
@@ -121,14 +126,78 @@ node --experimental-strip-types scripts/e2e-check.ts    # 実API+地方JSON+ラ�
 
 アイコン再生成: `python3 scripts/make_icons.py`(Pillow が必要)
 
-## デプロイ(GitHub / Vercel)
+## v2.0.0 セットアップ（GitHub / Vercelを維持）
 
-1. このフォルダを GitHub リポジトリに push
-2. Vercel で「Import Project」→ フレームワークpresetsは **Vite** を自動検出
-3. Build Command: `npm run build` / Output Directory: `dist`(既定のままで OK)
+このZIPはソースコードです。実Supabaseプロジェクト・Google OAuth・本番Vercelへの設定は管理者が以下を実施してください。環境変数なしでも標準420点の閲覧・ランキング・潮汐・地図は起動しますが、クラウド投稿・友人機能は無効です。
 
-静的ホスティング(Netlify / Cloudflare Pages 等)も同様に `dist/` を公開するだけです。
-サブパスに置く場合は `vite.config.ts` に `base` を追加し、manifest の `start_url`/`scope` を調整してください。
+### 1. Supabase Database
+
+1. Supabaseプロジェクトを作成します。
+2. SQL Editorで `supabase/migrations/202611250001_cloud_sharing.sql` を一度実行します（新規テーブル用のマイグレーション）。
+3. `user_surf_points` / `friendships` / `profiles` とRLSが作成されます。標準420点は引き続きJSONから読み込み、DBへ投入しません。
+4. 既存Supabaseテーブルが同名で存在する場合は、先にスキーマの互換性を確認してください。SQLを繰り返し適用するのではなく、追加変更は新しいマイグレーションにします。
+
+### 2. Googleログイン
+
+1. Google Auth PlatformでWebアプリ用OAuthクライアントを作成し、同意画面・対象ユーザーを設定します。開発中のテスト公開では利用するGoogleアカウントをテストユーザーへ追加します。
+2. JavaScript生成元にVercel本番のオリジン（開発時は `http://localhost:5173`）を登録します。
+3. 承認済みリダイレクトURIに **Supabase DashboardのGoogle Provider画面に表示されるCallback URLをそのまま** 登録します（Vercel URLではありません）。
+4. Supabase Authentication → Providers → Googleを有効化し、Google Client ID / Client SecretをSupabase側へ設定します。
+5. Supabase Authentication → URL Configurationで、Site URLをVercel本番URLにし、Redirect URLsに本番のルートURLと開発用 `http://localhost:5173/` を追加します。Vercelプレビューを使う場合はそのURLも明示的に許可します。
+6. 必要なGoogleスコープはopenid / email / profileのみ。Googleの追加API権限は要求しません。ブラウザSDKのPKCE処理でルートURLへ復帰します。
+
+### 3. 環境変数とビルド
+
+`.env.example` を `.env.local` としてコピーし、次の値を設定します。
+
+```text
+VITE_SUPABASE_URL=（SupabaseのProject URL）
+VITE_SUPABASE_PUBLISHABLE_KEY=（ブラウザ公開用Publishable key）
+```
+
+旧anonキーを使う場合は `VITE_SUPABASE_ANON_KEY` も対応しています。`service_role`、`sb_secret_`、DBパスワード、Google Client Secretは絶対にVITE変数へ入れないでください。ブラウザに配布されるキーであることが前提で、機密データはRLSで守ります。
+
+```bash
+npm ci
+npm run test:core
+npm run test:rls
+npm run build
+```
+
+VercelのEnvironment Variablesにも同じ2変数を登録し、GitHubへソースをpushして再デプロイします。Framework: Vite / Build Command: `npm run build` / Output Directory: `dist`。環境変数はビルド時に埋め込まれるため、変更後は再ビルドが必要です。`.env.local` はGitへコミットしません。
+
+### 4. 共有ルール・移行・キャッシュ
+
+- `private`：作成者だけ。`friends`：作成者と承認済み友人だけ（申請方向に依存しない）。`public`：未ログインを含む全員。
+- 友人申請は受信者だけがpendingからaccepted/rejectedへ変更可能。申請者による自己承認、相手UUIDの書換え、逆方向の重複申請は禁止。解除・取消後に再申請できます。
+- 表示名は認証済みユーザーによる2文字以上の検索対象です。同名ユーザーは短縮IDで区別してください。メールアドレスは検索・プロフィールAPIへ公開しません。
+- 旧 `ssn.points.v2` と `ssn.usermeta.v1` は移行バックアップとして残します。マイポイント画面から本人が確認して1件ずつ「自分のみ」で取り込みます。自動公開はしません。成功済みIDの台帳だけを端末へ保存し、通信再試行時はユーザー・旧ID由来の固定UUIDで二重登録を防ぎます。
+- クラウドの投稿内容・友人データはメモリだけに保持。ログアウト・別アカウント・オフライン・再取得エラーで消去します。画面復帰／オンライン復帰／手動更新／60秒間隔でRLSを再確認します。Realtime課金やStorageは使いません。既に画面に出た内容を取り消したり、スクリーンショットを防ぐことはできません。
+- 権限変更は次回のサーバー要求から反映され、開いたままの画面は最長おおむね60秒＋通信時間で再確認します。オフラインでは共有ポイントを表示せず、標準データとその予報キャッシュのみ利用可能です。
+- 写真バイナリを送信する処理、画像保存先、Cloudinary・Supabase Storage・AWS S3の設定はありません。
+- RLSにより他人のポイントのUPDATE/DELETEを拒否。ポイント名・コメント・公開範囲だけを所有者が更新可能で、登録者や位置の後付け変更もDB側で拒否します。編集開始時のupdated_atも更新条件に入れ、別タブで非公開に変更した投稿を古い編集画面から再公開する競合を検出します。競合時は再取得・編集し直しが必要です。
+
+### 5. 検証の範囲
+
+```bash
+npm run test:rls   # PGlite上のPostgreSQLにauthスキーマのテスト用代替を作り、実マイグレーションの権限/RLSを検証
+npx playwright install chromium --only-shell
+npm run test:ui    # Supabase/Open-Meteoをモックしたブラウザ回帰テスト。Google本番接続テストではありません
+npm run test:production # 環境変数未設定の本番distをブラウザで起動し、ゲスト閲覧・設定・登録制限を確認
+```
+
+納品時点では実Supabase接続先が未提供のため、Google同意→リダイレクト→本番セッション、実プロジェクトのREST設定、Vercel本番・スマートフォンでのPWAインストールは未検証です。ローカル本番ビルドではService Workerのキャッシュ作成とオフラインでのアプリシェル再読込を確認しています。配備後、GoogleアカウントA/B/Cとログアウト状態で、private/friends/publicの表示、承認前後、友人解除、所有者以外の更新・削除を確認してください。SDKモックのテスト合格は本番OAuth成功の証明ではありません。
+
+### 無料プラン
+
+必要な機能はSupabaseのPostgres・Auth・Social OAuthのみで、画像Storage・Edge Functions・有料拡張・Realtimeは不要です。無料プランの使用量上限内で運用してください。無料枠の容量・MAU・転送量や非アクティブ時の停止条件は変更されるため、配備時に公式料金表で確認してください。無料プランで無制限に動くことは保証しません。
+
+参考（2026-11-25参照）:
+- https://supabase.com/docs/guides/auth/social-sign-in/auth-google
+- https://supabase.com/docs/guides/database/postgres/row-level-security
+- https://supabase.com/pricing
+
+サブパス配備は別途Vite base・PWA manifest・Service Workerパスの調整が必要です。本構成はVercelルート配備を対象にしています。
 
 ## データ・免責
 

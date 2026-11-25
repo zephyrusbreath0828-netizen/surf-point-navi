@@ -10,6 +10,7 @@ import { MapContainer, Marker, Polyline, TileLayer } from 'react-leaflet';
 import L from 'leaflet';
 import { buildTideInfo, tideBand, tideBandJP, tidePrefJP } from '../lib/tide.ts';
 import { useEffect, type ReactNode } from 'react';
+import { VISIBILITY_LABEL } from '../lib/cloud.ts';
 
 function Item({ icon, label, value, sub }: { icon: ReactNode; label: string; value: string; sub?: string }) {
   return (
@@ -34,7 +35,7 @@ export function DetailScreen({ point, pd, dist, onBack, onEdit, geoStatus, onLoc
   pd: PointData | undefined;
   dist?: number | null;
   onBack: () => void;
-  onEdit: () => void;
+  onEdit?: () => void;
   geoStatus?: 'idle' | 'loading' | 'ok' | 'error';
   onLocate?: () => void;
   userLoc?: { lat: number; lon: number } | null;
@@ -47,7 +48,7 @@ export function DetailScreen({ point, pd, dist, onBack, onEdit, geoStatus, onLoc
   const offDir = offshoreDir(point);
 
   return (
-    <div className="pb-24">
+    <div className="pb-6">
       <header className="bg-gradient-to-br from-ocean-950 via-ocean-900 to-ocean-700 text-white px-5 pt-5 pb-12 rounded-b-3xl relative">
         <button onClick={onBack} aria-label="戻る" className="absolute left-3 top-4 p-2 rounded-full bg-white/10 active:bg-white/25">
           <IconBack className="w-5 h-5" />
@@ -69,6 +70,12 @@ export function DetailScreen({ point, pd, dist, onBack, onEdit, geoStatus, onLoc
       </header>
 
       <main className="px-4 -mt-8 space-y-3 relative">
+        <section className="bg-white rounded-2xl border border-sand-300/60 p-4 space-y-2 text-sm">
+          <p><span className="text-neutral-500">登録者</span>　{point.cloud ? `${point.cloud.creatorName}さん` : '標準収録ポイント'}</p>
+          <p><span className="text-neutral-500">公開範囲</span>　{point.cloud ? VISIBILITY_LABEL[point.cloud.visibility] : '全体公開（標準）'}</p>
+          {point.cloud?.comment && <p className="whitespace-pre-wrap break-words">{point.cloud.comment}</p>}
+          {point.cloud && onEdit && <button className="text-ocean-800 underline" onClick={onEdit}>マイポイントを編集</button>}
+        </section>
         {!pd && (
           <div className="bg-white rounded-2xl border p-5 text-sm text-neutral-500">
             予報データを取得できませんでした。ホーム画面から再読み込みしてください。
@@ -226,12 +233,12 @@ export function DetailScreen({ point, pd, dist, onBack, onEdit, geoStatus, onLoc
               </ul>
             </section>
 
-            <button
+            {!point.cloud && onEdit && <button
               onClick={onEdit}
               className="w-full bg-white border border-ocean-800 text-ocean-800 rounded-xl py-3 text-sm font-bold active:bg-sand-100"
             >
               このポイントの条件を編集
-            </button>
+            </button>}
           </>
         )}
       </main>
