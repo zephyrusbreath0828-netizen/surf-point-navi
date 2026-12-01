@@ -77,36 +77,19 @@ export function useCloud() {
     });
     const params = new URLSearchParams(window.location.search);
     if (params.has('error_description')) setError(params.get('error_description'));
-    // v2.0.1: initialize() runs FIRST — it performs the PKCE exchange on the OAuth
-    // callback and restores/refreshes the persisted session. Running getSession()
-    // before it would read storage before the exchange and see "not logged in".
-    const returnedFromOAuth = params.has('code') || params.has('error') || params.has('error_description');
     const client = supabase;
+    // v2.0.3: initialize() first (restore/refresh the persisted session), then
+    // getSession() to verify it. The PKCE exchange itself runs on /auth/callback.
     void client.auth.initialize().then(({ error: e }) => {
       if (!alive) return null;
-      if (e) {
-        setError(returnedFromOAuth
-          ? 'Googleログインを完了できませんでした（確認コードの有効期限切れ・再利用の可能性があります）。恐れ入りますが、もう一度ログインしてください。'
-          : errorText(e));
-      }
-      // Persisted-session verification (startup getSession): runs after initialization
-      // so the storage read reflects the exchanged/restored session.
+      if (e) setError(errorText(e));
       return client.auth.getSession();
     }).then((restored) => {
       if (!alive || !restored) return;
       if (restored.error) setError(errorText(restored.error));
-      // v2.0.2: callback diagnostics — Google returned a code but no session exists.
-      // This means the PKCE exchange failed on the Supabase side (typically a
-      // Redirect URLs / Google Authorized redirect URI mismatch), not the app.
-      if (!restored.data.session && returnedFromOAuth
-        && !params.has('error') && !params.has('error_description')) {
-        setError('Googleログインは完了しましたが、セッションを確立できませんでした。Supabase「Authentication → URL Configuration」のRedirect URLsにこのアプリのURLが登録されているか、Google側の「Authorized redirect URIs」にSupabaseのコールバックURL（https://<project-ref>.supabase.co/auth/v1/callback）が登録されているか確認してください。');
-      }
       // INITIAL_SESSION normally resolves the gate; this guarantees the login
       // screen never hangs on (or flashes before) the restored state.
       setAuthLoading(false);
-      // Remove one-time codes/errors only after initialization has settled.
-      if (returnedFromOAuth) history.replaceState(null, '', window.location.pathname);
     }).catch(() => { if (alive) setAuthLoading(false); });
     const focus = () => { if (document.visibilityState === 'visible') void reload(); };
     const offline = () => { clear(); setError('オフラインです。共有ポイントは表示しません。標準ポイントは利用できます。'); };
@@ -123,8 +106,11 @@ export function useCloud() {
   const changed = async (message: string) => { setNotice(message); await reload(); };
   const login = async () => {
     setError(null);
-    const redirectTo = new URL(import.meta.env.BASE_URL, window.location.origin).href;
-    const { error: e } = await db().auth.signInWithOAuth({ provider: 'google', options: { redirectTo, queryParams: { prompt: 'select_account' } } });
+    // v2.0.3: Google returns to the dedicated /auth/callback route, where the PKCE
+    // code is exchanged explicitly before any navigation back to the app.
+    const redirectTo = new URL(import.meta.env.BASE_URL, window.location.origin);
+    redirectTo.pathname = `${import.meta.env.BASE_URL}auth/callback`;
+    const { error: e } = await db().auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirectTo.href, queryParams: { prompt: 'select_account' } } });
     if (e) throw e;
   };
   const logout = async () => {

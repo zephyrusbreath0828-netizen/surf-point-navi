@@ -14,13 +14,19 @@ try {
   }
 } catch { usable = false; }
 export const cloudConfigured = usable;
+// v2.0.3: dedicated OAuth callback route. The PKCE code is exchanged ONLY here,
+// on a path the service worker never caches (public/sw.js skips /auth/*).
+export const authCallbackPath = `${import.meta.env.BASE_URL}auth/callback`;
+// Mirrors the SDK default (sb-<project-ref>-auth-token) for the debug panel.
+export const authStorageKey = usable ? `sb-${new URL(url).hostname.split('.')[0]}-auth-token` : 'sb-auth-token';
 export const supabase = usable ? createClient(url, key, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: true,
+    // v2.0.3: OFF — the code exchange runs explicitly on /auth/callback
+    // (exchangeCodeForSession), so it can never race a redirect back to "/".
+    detectSessionInUrl: false,
     flowType: 'pkce',
-    storageKey: 'ssn.auth.v2',
   },
   global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(20_000) }) },
 }) : null;

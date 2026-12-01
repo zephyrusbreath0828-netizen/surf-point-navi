@@ -14,6 +14,7 @@ import { MapScreen } from './components/MapScreen.tsx';
 import { ManageScreen } from './components/ManageScreen.tsx';
 import { RegisterScreen } from './components/RegisterScreen.tsx';
 import { AccountScreen, MyPointsScreen } from './components/CloudScreens.tsx';
+import { OAuthCallback } from './components/OAuthCallback.tsx';
 import { TabBar, type Tab } from './components/TabBar.tsx';
 import { buildTideInfo } from './lib/tide.ts';
 import { evFromSnapshot, isFresh, loadRankCache, saveRankCache, type RankCache } from './lib/cache.ts';
@@ -164,6 +165,11 @@ export default function App() {
       refreshing={refreshing} onRefresh={() => { void refresh(true); void cloud.reload().catch(() => { /* cloud.error is displayed on Home */ }); }} onOpen={open}
       geoStatus={geo.status} onLocate={geo.request} cloud={cloud}
       debug={{ evalTargets: filters.filtered.length, fetched: Object.keys(byId).length, cached: cacheCount }} />;
+  }
+  // v2.0.3: 専用OAuthコールバック経路。/auth/callback ではPKCE交換だけを行い、
+  // 完了後にホームへ遷移する（TabBar/フッターは表示しない）。
+  if (typeof window !== 'undefined' && window.location.pathname === `${import.meta.env.BASE_URL}auth/callback`) {
+    return <div className="mx-auto max-w-md min-h-screen bg-sand-50 shadow-md"><OAuthCallback onDone={() => navigate('home')} /></div>;
   }
   return <div className="mx-auto max-w-md min-h-screen bg-sand-50 shadow-md">
     {content}

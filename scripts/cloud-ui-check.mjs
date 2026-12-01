@@ -243,7 +243,7 @@ async function fixture({ uid = A, expired = false, legacy = false, ...options } 
     if (location.origin !== origin) return; // about:blank / aborted OAuth documents have no storage access.
     if (sessionStorage.getItem('cloud-ui-seeded')) return;
     sessionStorage.setItem('cloud-ui-seeded', '1');
-    if (initialSession) localStorage.setItem('ssn.auth.v2', JSON.stringify(initialSession));
+    if (initialSession) localStorage.setItem('sb-surf-test-auth-token', JSON.stringify(initialSession));
     if (legacyPoint) {
       localStorage.setItem('ssn.points.v2', JSON.stringify([legacyPoint]));
       localStorage.setItem('ssn.usermeta.v1', JSON.stringify({ [legacyPoint.id]: { createdAt: Date.parse(at), comment: '旧端末のコメント' } }));
@@ -599,7 +599,7 @@ async function main() {
     await expect(f.page.getByRole('button', { name: '検索利用者Eに友人申請', exact: true })).toHaveCount(1);
     await expect(f.page.getByText('申請済み', { exact: true })).toBeVisible();
     await expect(f.page.getByRole('button', { name: 'テスト利用者Aに友人申請', exact: true })).toHaveCount(0);
-    // v2.0.2: the debug panel intentionally shows the user's OWN email; exclude it
+    // v2.0.3: the debug panel intentionally shows the user's OWN email; exclude it
     // from the leak check (the invariant: no OTHER user's email may render).
     const debugText = await f.page.locator('section[aria-label="認証デバッグ情報"] pre').last().textContent().catch(() => '');
     const bodyText = (await f.page.locator('body').innerText()).replace(debugText ?? '', '');
@@ -705,7 +705,7 @@ async function main() {
     await f.page.getByRole('button').filter({ hasText: 'own-private' }).last().click();
     await expect(f.page.getByRole('heading', { name: 'own-private', exact: true })).toBeVisible();
     const storage = await f.page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
-    delete storage['ssn.auth.v2']; // Fake session is intentionally persistent, never point data.
+    delete storage['sb-surf-test-auth-token']; // Fake session is intentionally persistent, never point data.
     const serialized = JSON.stringify(storage);
     for (const [key, id] of Object.entries(IDS)) assert(!serialized.includes(id), `Cloud id leaked to localStorage: ${key}`);
     for (const name of NAMES) assert(!serialized.includes(name), `Cloud name leaked to localStorage: ${name}`);
@@ -751,7 +751,7 @@ async function main() {
     await tab(f.page, '地図');
     await mapNames(f.page, ['public-other', 'own-public']);
     assert(f.m.requests.some((r) => r.path === '/auth/v1/logout'));
-    assert.equal(await f.page.evaluate(() => localStorage.getItem('ssn.auth.v2')), null);
+    assert.equal(await f.page.evaluate(() => localStorage.getItem('sb-surf-test-auth-token')), null);
     return 'UI logout in second tab -> unavailable private detail; home/map only 2 public rows; auth key removed';
   });
 
@@ -813,10 +813,10 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.0.2');
-    await expect(f.page.getByText('Version v2.0.2', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.0.3');
+    await expect(f.page.getByText('Version v2.0.3', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
-    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.2';
+    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.3';
   }, { legacy: true });
 
   await check('offline event clears all cloud rows while preserving 420 standard points', async (f) => {
@@ -968,7 +968,7 @@ async function main() {
     await expect(f.page.getByRole('button', { name: '最新の情報に更新', exact: true })).toBeEnabled();
     await expect.poll(() => f.m.requests.filter((r) => r.path === '/rest/v1/friendships' && r.method === 'GET' && r.uid === B).length).toBeGreaterThan(readsBefore);
     await expect(f.page.getByLabel('ニックネーム', { exact: true })).toHaveValue('申請先B');
-    assert.equal(await f.page.evaluate(() => JSON.parse(localStorage.getItem('ssn.auth.v2')).user.id), B);
+    assert.equal(await f.page.evaluate(() => JSON.parse(localStorage.getItem('sb-surf-test-auth-token')).user.id), B);
     await tab(f.page, 'マイポイント');
     await expect(f.page.getByRole('heading', { name: /クラウドに保存済み/ })).toContainText('1件');
     await expect(f.page.getByRole('heading', { name: 'public-other', exact: true })).toBeVisible();

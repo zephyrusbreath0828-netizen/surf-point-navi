@@ -6,8 +6,8 @@
 ポイントデータは**地方別の JSON ファイル**で管理され、四国から全国・海外へそのまま拡張できる構造です。
 
 - 技術: React + TypeScript + Vite + Tailwind CSS v4 + Leaflet / react-leaflet + PWA(手書き Service Worker)
-- **Version v2.0.2** / Supabase Database + Supabase Auth（Googleログイン）
-- v2.0.2: 起動時に `initialize()`（PKCE交換・永続セッション復元）→ `getSession()`（復元確認）の順で認証状態を再構築し、初期化完了を必ず待ってからログイン案内へ切替。PKCE交換失敗時は「もう一度ログイン」を明示。
+- **Version v2.0.3** / Supabase Database + Supabase Auth（Googleログイン）
+- v2.0.3: Googleログインの戻り先を専用の `/auth/callback` へ変更。コールバック画面で `exchangeCodeForSession()` を明示実行してセッションを生成・永続化してからホームへ遷移。storageKeyはSDK既定の `sb-<project-ref>-auth-token` を使用（設定画面のデバッグ表示で確認可能）。Supabase Redirect URLs には `https://<app>/auth/callback` を登録すること。
 - ユーザー投稿はSupabaseへ保存。標準ポイントの調整・現在地・標準ポイントの予報キャッシュのみlocalStorageに保存。共有ポイント・共有ランキングは永続キャッシュしません。認証セッションはSupabase SDKがブラウザ内で管理します。
 - 予報 API: [Open-Meteo](https://open-meteo.com/)(気象 API + Marine API / CC BY 4.0)
 - 開発・検証環境: Node.js 22以上を推奨（テストでNode標準のTypeScript型消去を使用）
@@ -22,7 +22,7 @@
 | 地図 | ホームと同じ検索条件・共有範囲で絞り込んだポイントをマーカー表示(**評価点で色分け: 90+緑 / 70〜89青 / 50〜69黄 / 〜49赤**)、現在地(青+精度円)。マーカークリックで詳細へ。Geolocation 失敗時は四国中央を初期中心に表示 |
 | 登録 | Googleログイン必須。写真のEXIF GPSまたは地図で位置指定。公開範囲は「自分のみ」が既定。写真は端末内で解析・一時プレビューのみ、投稿成功・画面終了で破棄 |
 | マイポイント | 自分の投稿一覧。ポイント名・コメント・公開範囲を編集、自分の投稿のみ削除。旧ブラウザ登録点を明示的に「自分のみ」で移行 |
-| 設定・友人 | Googleログイン／ログアウト、表示名、ユーザー検索→申請→承認／拒否、友人解除、Version v2.0.2 |
+| 設定・友人 | Googleログイン／ログアウト、表示名、ユーザー検索→申請→承認／拒否、友人解除、Version v2.0.3 |
 | 標準ポイント管理 | 設定画面から開く既存管理画面。標準データの条件編集・非表示・一括操作・地図確認を維持。新規追加はクラウド登録画面へ集約 |
 
 ## ポイントデータの構造(地方別 JSON)

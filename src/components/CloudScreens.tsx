@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { CloudState } from '../hooks/useCloud.ts';
+import { authStorageKey } from '../lib/supabase.ts';
 import type { Visibility, CloudPoint, Profile } from '../lib/cloud.ts';
 import { VisibilityPicker } from './VisibilityPicker.tsx';
 
@@ -364,7 +365,8 @@ export function AccountScreen({ cloud, onManage }: ScreenProps) {
 Session: ${cloud.sessionExpiresAt ? `present (expires ${new Date(cloud.sessionExpiresAt * 1000).toLocaleString('ja-JP')})` : 'none'}
 User: ${cloud.user?.id ?? 'none'}
 Email: ${cloud.user?.email ?? 'none'}
-Last event: ${cloud.authEvent ?? 'none'}`}</pre>
+Last event: ${cloud.authEvent ?? 'none'}
+Storage: ${authStorageKey} (${localStorage.getItem(authStorageKey) ? 'saved' : 'empty'})`}</pre>
         </section>
         {onManage && <button type="button" onClick={onManage} className={`${secondaryCls} w-full`}>標準ポイントの条件を管理</button>}
         <p className="px-1 text-xs leading-relaxed text-neutral-600">写真や画像のアップロード・保存は行いません。</p>
