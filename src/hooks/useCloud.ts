@@ -28,6 +28,8 @@ export function useCloud() {
   const [notice, setNotice] = useState<string | null>(null);
   const [syncedAt, setSyncedAt] = useState<number | null>(null);
   const [importedIds, setImportedIds] = useState<string[]>([]);
+  const [authEvent, setAuthEvent] = useState<string | null>(null);
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
   const uidRef = useRef<string | null>(null);
   const revision = useRef(0);
   const clear = useCallback(() => {
@@ -61,6 +63,8 @@ export function useCloud() {
     // Auth callbacks must stay synchronous (no SDK calls under the auth lock).
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!alive) return;
+      setAuthEvent(event);
+      setSessionExpiresAt(session?.expires_at ?? null);
       const next = session?.user ?? null;
       const changed = uidRef.current !== (next?.id ?? null);
       if (changed || event === 'INITIAL_SESSION' || event === 'SIGNED_OUT') {
@@ -91,6 +95,13 @@ export function useCloud() {
     }).then((restored) => {
       if (!alive || !restored) return;
       if (restored.error) setError(errorText(restored.error));
+      // v2.0.2: callback diagnostics — Google returned a code but no session exists.
+      // This means the PKCE exchange failed on the Supabase side (typically a
+      // Redirect URLs / Google Authorized redirect URI mismatch), not the app.
+      if (!restored.data.session && returnedFromOAuth
+        && !params.has('error') && !params.has('error_description')) {
+        setError('Googleログインは完了しましたが、セッションを確立できませんでした。Supabase「Authentication → URL Configuration」のRedirect URLsにこのアプリのURLが登録されているか、Google側の「Authorized redirect URIs」にSupabaseのコールバックURL（https://<project-ref>.supabase.co/auth/v1/callback）が登録されているか確認してください。');
+      }
       // INITIAL_SESSION normally resolves the gate; this guarantees the login
       // screen never hangs on (or flashes before) the restored state.
       setAuthLoading(false);
@@ -199,7 +210,7 @@ export function useCloud() {
     }
   };
 
-  return { configured: cloudConfigured, user, authLoading, points, friendships, profiles, loading, error, notice, syncedAt,
+  return { configured: cloudConfigured, user, authLoading, points, friendships, profiles, loading, error, notice, syncedAt, authEvent, sessionExpiresAt,
     login, logout, reload: async () => { if (!await reload()) throw new Error('クラウドを再取得できませんでした。通信環境を確認してください。'); }, createPoint, updatePoint, deletePoint, searchUsers, requestFriend, respondFriend, removeFriend, updateDisplayName,
     legacyPoints: LEGACY.filter((p) => !importedIds.includes(p.id)), importLegacy };
 }

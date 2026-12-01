@@ -599,7 +599,11 @@ async function main() {
     await expect(f.page.getByRole('button', { name: '検索利用者Eに友人申請', exact: true })).toHaveCount(1);
     await expect(f.page.getByText('申請済み', { exact: true })).toBeVisible();
     await expect(f.page.getByRole('button', { name: 'テスト利用者Aに友人申請', exact: true })).toHaveCount(0);
-    assert(!(await f.page.locator('body').innerText()).includes('@example.invalid'));
+    // v2.0.2: the debug panel intentionally shows the user's OWN email; exclude it
+    // from the leak check (the invariant: no OTHER user's email may render).
+    const debugText = await f.page.locator('section[aria-label="認証デバッグ情報"] pre').last().textContent().catch(() => '');
+    const bodyText = (await f.page.locator('body').innerText()).replace(debugText ?? '', '');
+    assert(!bodyText.includes('@example.invalid'));
     return 'RPC {search_term:検索}; 4 mock rows -> 2 results, no self/duplicate/email';
   });
 
@@ -809,10 +813,10 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.0.1');
-    await expect(f.page.getByText('Version v2.0.1', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.0.2');
+    await expect(f.page.getByText('Version v2.0.2', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
-    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.1';
+    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.2';
   }, { legacy: true });
 
   await check('offline event clears all cloud rows while preserving 420 standard points', async (f) => {

@@ -357,6 +357,15 @@ export function AccountScreen({ cloud, onManage }: ScreenProps) {
           <FriendList title="拒否済みの申請" empty="拒否済みの申請はありません。" rows={relationships.filter((row) => row.status === 'rejected')} userId={cloud.user.id} profiles={cloud.profiles} disabled={disabled} onRespond={respondFriend} onRemove={removeFriend} />
           <SyncControl cloud={cloud} busy={!!action.busy} onReload={() => { void action.run('reload', () => cloud.reload()); }} />
         </>}
+        {/* v2.0.2: 認証デバッグ表示（全認証状態で表示）。本番運用で不要になれば削除可能。 */}
+        <section className={`${cardCls} space-y-1`} aria-label="認証デバッグ情報">
+          <h2 className="text-xs font-bold text-neutral-500">デバッグ情報（認証状態）</h2>
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg bg-sand-100/70 p-2 font-mono text-[11px] leading-relaxed text-neutral-700">{`Auth State: ${!cloud.configured ? 'not-configured' : cloud.authLoading ? 'loading' : cloud.user ? 'signed-in' : 'signed-out'}
+Session: ${cloud.sessionExpiresAt ? `present (expires ${new Date(cloud.sessionExpiresAt * 1000).toLocaleString('ja-JP')})` : 'none'}
+User: ${cloud.user?.id ?? 'none'}
+Email: ${cloud.user?.email ?? 'none'}
+Last event: ${cloud.authEvent ?? 'none'}`}</pre>
+        </section>
         {onManage && <button type="button" onClick={onManage} className={`${secondaryCls} w-full`}>標準ポイントの条件を管理</button>}
         <p className="px-1 text-xs leading-relaxed text-neutral-600">写真や画像のアップロード・保存は行いません。</p>
         {/* 共通フッターにVersionを表示（設定画面でも同じ表示を使用）。 */}
