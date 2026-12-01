@@ -71,17 +71,32 @@ export function useCloud() {
       } else setUser(next);
       setAuthLoading(false);
     });
-    void supabase.auth.getSession().then(({ error: e }) => {
-      if (e && alive) { setError(errorText(e)); setAuthLoading(false); }
-    });
     const params = new URLSearchParams(window.location.search);
     if (params.has('error_description')) setError(params.get('error_description'));
-    // SDK auto-exchanges the PKCE callback. Remove codes/errors only after initialization.
-    void supabase.auth.initialize().then(({ error: e }) => {
-      if (!alive) return;
-      if (e) { setError(errorText(e)); setAuthLoading(false); }
-      if (params.has('code') || params.has('error')) history.replaceState(null, '', window.location.pathname);
-    });
+    // v2.0.1: initialize() runs FIRST — it performs the PKCE exchange on the OAuth
+    // callback and restores/refreshes the persisted session. Running getSession()
+    // before it would read storage before the exchange and see "not logged in".
+    const returnedFromOAuth = params.has('code') || params.has('error') || params.has('error_description');
+    const client = supabase;
+    void client.auth.initialize().then(({ error: e }) => {
+      if (!alive) return null;
+      if (e) {
+        setError(returnedFromOAuth
+          ? 'Googleログインを完了できませんでした（確認コードの有効期限切れ・再利用の可能性があります）。恐れ入りますが、もう一度ログインしてください。'
+          : errorText(e));
+      }
+      // Persisted-session verification (startup getSession): runs after initialization
+      // so the storage read reflects the exchanged/restored session.
+      return client.auth.getSession();
+    }).then((restored) => {
+      if (!alive || !restored) return;
+      if (restored.error) setError(errorText(restored.error));
+      // INITIAL_SESSION normally resolves the gate; this guarantees the login
+      // screen never hangs on (or flashes before) the restored state.
+      setAuthLoading(false);
+      // Remove one-time codes/errors only after initialization has settled.
+      if (returnedFromOAuth) history.replaceState(null, '', window.location.pathname);
+    }).catch(() => { if (alive) setAuthLoading(false); });
     const focus = () => { if (document.visibilityState === 'visible') void reload(); };
     const offline = () => { clear(); setError('オフラインです。共有ポイントは表示しません。標準ポイントは利用できます。'); };
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void reload(); }, 60_000);

@@ -809,10 +809,10 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.0.0');
-    await expect(f.page.getByText('Version v2.0.0', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.0.1');
+    await expect(f.page.getByText('Version v2.0.1', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
-    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.0';
+    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.1';
   }, { legacy: true });
 
   await check('offline event clears all cloud rows while preserving 420 standard points', async (f) => {
