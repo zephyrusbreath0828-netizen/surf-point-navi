@@ -327,7 +327,7 @@ async function fillRegister(f, { name = 'browser-map-point', photo = false } = {
   await expect(f.page.getByRole('radio', { name: '自分のみ', exact: true })).toBeChecked();
   if (photo) {
     await f.page.locator('input[type=file]').setInputFiles({ name: 'local-only.png', mimeType: 'image/png', buffer: PNG });
-    await expect(f.page.getByText('GPS情報が含まれていません。', { exact: false })).toBeVisible();
+    await expect(f.page.getByText('GPS情報検出失敗', { exact: false })).toBeVisible();
     await expect(f.page.getByAltText('選択した写真')).toBeVisible();
   }
   const map = f.page.locator('.leaflet-container');
@@ -487,16 +487,28 @@ async function main() {
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.jpg'));
     await expect(f.page.locator('.ssn-marker')).toHaveCount(1);
     const debug = f.page.getByLabel('EXIF診断表示');
-    await expect(debug).toContainText('33.52500');
-    await expect(debug).toContainText('134.28800');
+    await expect(debug).toContainText('Latitude: 33.525123');
+    await expect(debug).toContainText('Longitude: 134.288456');
+    await expect(debug).toContainText('GPS Source: latitude / longitude');
+    await expect(debug).toContainText('Detection: SUCCESS');
     await expect(debug).toContainText('Marker: OK');
-    await expect(debug).toContainText('Map Center: 33.52500');
-    assert(logs.some((t) => t.includes('[EXIF-GPS]') && t.includes('33.525')), `console log must carry EXIF structure: ${logs.join(' | ')}`);
-    // GPS無し写真: 明示メッセージ＋マーカー無し
+    await expect(debug).toContainText('Map Center: 33.52512');
+    assert(logs.some((t) => t.includes('[EXIF-GPS]') && t.includes('33.525')), `console log must carry full EXIF dump: ${logs.join(' | ')}`);
+    // GPS無しJPEG: 詳細メッセージ（形式・EXIF取得成功・GPS未検出）＋マーカー無し
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/no-gps-photo.jpg'));
-    await expect(f.page.getByText('GPS情報が含まれていません。')).toBeVisible();
+    await expect(f.page.getByText('GPS情報検出失敗')).toBeVisible();
+    await expect(f.page.getByText('ファイル形式: JPEG(.jpg)')).toBeVisible();
+    await expect(f.page.getByText('EXIF取得: 成功')).toBeVisible();
     await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
-    return 'GPS JPEG -> marker at 33.525/134.288 + EXIF debug + console log; no-GPS JPEG -> warning, marker removed';
+    // HEIC: EXIF埋め込み済みでもexifrのGPS解析が失敗する実測例（Chromium確認済み）。
+    // フォールバック抽出でもHEIC内のGPS IFDには届かないため、詳細な失敗表示で案内する。
+    await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.heic'));
+    await expect(f.page.getByText('GPS情報検出失敗')).toBeVisible();
+    await expect(f.page.getByText('ファイル形式: HEIC(.heic)')).toBeVisible();
+    await expect(f.page.getByText('EXIF取得: 成功')).toBeVisible();
+    await expect(f.page.getByText('GPS座標: 未検出')).toBeVisible();
+    await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
+    return 'GPS JPEG -> marker at photo coords + Detection SUCCESS + console dump; no-GPS JPEG -> detailed failure; HEIC (EXIF embedded) -> EXIF ok but GPS undetected, detailed guidance shown';
   });
 
   await check('configured anonymous LoginNotice gates mypoints and registration', async (f) => {
@@ -619,7 +631,7 @@ async function main() {
     await expect(f.page.getByRole('button', { name: '検索利用者Eに友人申請', exact: true })).toHaveCount(1);
     await expect(f.page.getByText('申請済み', { exact: true })).toBeVisible();
     await expect(f.page.getByRole('button', { name: 'テスト利用者Aに友人申請', exact: true })).toHaveCount(0);
-    // v2.0.4: the debug panel intentionally shows the user's OWN email; exclude it
+    // v2.0.5: the debug panel intentionally shows the user's OWN email; exclude it
     // from the leak check (the invariant: no OTHER user's email may render).
     const debugText = await f.page.locator('section[aria-label="認証デバッグ情報"] pre').last().textContent().catch(() => '');
     const bodyText = (await f.page.locator('body').innerText()).replace(debugText ?? '', '');
@@ -833,10 +845,10 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.0.4');
-    await expect(f.page.getByText('Version v2.0.4', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.0.5');
+    await expect(f.page.getByText('Version v2.0.5', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
-    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.4';
+    return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.5';
   }, { legacy: true });
 
   await check('offline event clears all cloud rows while preserving 420 standard points', async (f) => {

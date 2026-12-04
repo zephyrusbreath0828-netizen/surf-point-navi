@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
-import exifr from 'exifr';
+import { extractExifGps, type ExifGpsResult } from '../lib/exifGps.ts';
 import { REGIONS, prefsForRegion } from '../lib/regions.ts';
 import { haversineKm, fmtKm } from '../lib/distance.ts';
 import { SHIKOKU_CENTER } from './MapScreen.tsx';
@@ -63,8 +63,8 @@ export function RegisterScreen({ points, onSave, cloud }: {
   const [coord, setCoord] = useState<Coord | null>(null);
   const [busy, setBusy] = useState(false);
   const [gpsWarn, setGpsWarn] = useState(false);
-  // v2.0.4: EXIF診断用。取得したGPSの生値と取り込み状態を保持し画面へ表示する。
-  const [exifDebug, setExifDebug] = useState<{ lat: number | null; lon: number | null; latType: string; lonType: string; applied: boolean } | null>(null);
+  // v2.0.5: EXIF診断用。多段フォールバック抽出の結果（形式・座標・検出ソース）を保持する。
+  const [exifDebug, setExifDebug] = useState<ExifGpsResult | null>(null);
   const [name, setName] = useState('');
   const [region, setRegion] = useState('');
   const [prefecture, setPrefecture] = useState('');
@@ -121,26 +121,18 @@ export function RegisterScreen({ points, onSave, cloud }: {
     setBusy(true);
     setGpsWarn(false);
     try {
-      // EXIF GPS のみを読み取る(画像データ自体は保存しない)
-      const g = await exifr.gps(file);
+      // EXIF GPS のみを読み取る(画像データ自体は保存しない)。
+      // extractExifGps は内部で全例外を捕捉するため、ここでは結果の分岐のみ行う。
+      const result = await extractExifGps(file);
       if (seq !== fileSequence.current) return;
-      // 診断ログ: exifrが返した構造と型をそのまま出力する(緯度経度・DMS等の判別用)
-      console.log('[EXIF-GPS] 構造:', JSON.stringify(g), '| latitude型:', typeof g?.latitude, '| longitude型:', typeof g?.longitude);
-      // 座標変換: exifrは通常numberを返すが、文字列で入る環境にも耐えるようNumberへ正規化する
-      const lat = Number(g?.latitude);
-      const lon = Number(g?.longitude);
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        setCoord({ lat, lon });
+      setExifDebug(result);
+      if (result.status === 'success' && result.lat != null && result.lon != null) {
+        setCoord({ lat: result.lat, lon: result.lon });
         setGpsFrom('exif');
-        setExifDebug({ lat, lon, latType: typeof g.latitude, lonType: typeof g.longitude, applied: true });
       } else {
         setGpsFrom(null);
         setGpsWarn(true);
-        setExifDebug({ lat: Number.isFinite(lat) ? lat : null, lon: Number.isFinite(lon) ? lon : null, latType: typeof g?.latitude, lonType: typeof g?.longitude, applied: false });
       }
-    } catch (e) {
-      console.log('[EXIF-GPS] 読取エラー:', e instanceof Error ? e.message : String(e));
-      if (seq === fileSequence.current) { setGpsFrom(null); setGpsWarn(true); setExifDebug({ lat: null, lon: null, latType: 'error', lonType: 'error', applied: false }); }
     } finally {
       if (seq === fileSequence.current) { setBusy(false); if (fileRef.current) fileRef.current.value = ''; }
     }
@@ -211,10 +203,18 @@ export function RegisterScreen({ points, onSave, cloud }: {
             </div>
           )}
           {busy && <p className="text-xs text-neutral-500">EXIFを読み込み中…</p>}
-          {gpsWarn && (
+          {gpsWarn && exifDebug && (
             <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
-              GPS情報が含まれていません。<br />地図上から場所を選択してください。
-              <span className="block font-normal text-neutral-500">スクリーンショットやLINE保存写真はEXIFが削除されます。カメラで撮影した元画像をお試しください。</span>
+              GPS情報検出失敗<br />
+              ファイル形式: {exifDebug.fileType}<br />
+              EXIF取得: {exifDebug.status === 'read-failed' ? '失敗' : '成功'}<br />
+              GPS座標: 未検出
+              {exifDebug.status === 'exif-no-gps' && (
+                <span className="block font-normal text-neutral-500">この写真にはGPS情報が含まれていません。LINE・スクリーンショット経由の画像はEXIFが削除されます。カメラで撮影した元画像をお試しください。</span>
+              )}
+              {exifDebug.status === 'read-failed' && (
+                <span className="block font-normal text-neutral-500">この形式のEXIF解析に失敗しました（HEIC等）。端末設定で「互換性のある形式」のJPEGに変換してからお試しください。</span>
+              )}
             </p>
           )}
           {gpsFrom === 'exif' && coord && (
@@ -249,14 +249,18 @@ export function RegisterScreen({ points, onSave, cloud }: {
           {coord == null && (
             <p className="text-[11px] text-neutral-400">位置が未選択です。写真からGPSを取るか、地図をタップしてください。</p>
           )}
-          {/* v2.0.4: 一時的な認証・EXIF診断表示。原因特定後、次版で削除可能。 */}
+          {/* v2.0.5: 一時的なEXIF診断表示。原因特定後、次版で削除可能。 */}
           <div className="rounded-xl bg-sand-100/70 p-2 font-mono text-[11px] leading-relaxed text-neutral-700" aria-label="EXIF診断表示">
-            <p className="font-sans font-bold text-neutral-500">EXIF診断</p>
+            <p className="font-sans font-bold text-neutral-500">EXIF Debug</p>
             {exifDebug ? (<>
-              <p>EXIF: Latitude {exifDebug.lat === null ? '—' : exifDebug.lat.toFixed(5)} / Longitude {exifDebug.lon === null ? '—' : exifDebug.lon.toFixed(5)}（型: {exifDebug.latType}/{exifDebug.lonType}）</p>
+              <p>File: {photoName || '—'}</p>
+              <p>File Type: {exifDebug.fileType}</p>
+              <p>Latitude: {exifDebug.lat === null ? '—' : exifDebug.lat.toFixed(6)}</p>
+              <p>Longitude: {exifDebug.lon === null ? '—' : exifDebug.lon.toFixed(6)}</p>
+              <p>GPS Source: {exifDebug.source}</p>
+              <p>Detection: {exifDebug.status === 'success' ? 'SUCCESS' : exifDebug.status === 'exif-no-gps' ? 'FAIL（EXIF取得成功・GPS未検出）' : 'FAIL（EXIF読取失敗）'}</p>
               <p>Map Center: {center[0].toFixed(5)} / {center[1].toFixed(5)}</p>
               <p>Marker: {coord ? 'OK' : 'なし（座標未確定）'}</p>
-              <p>State反映: {exifDebug.applied ? '済（地図へ反映）' : '未（GPS不備のため座標は未設定）'}</p>
             </>) : (
               <p>写真を選択するとEXIF取得結果を表示します。</p>
             )}
