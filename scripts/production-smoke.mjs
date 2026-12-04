@@ -30,8 +30,8 @@ try {
   await page.screenshot({ path: home, fullPage: true });
   await page.getByRole('button', { name: '設定・友人', exact: true }).click();
   await page.getByRole('heading', { name: 'Supabase未設定' }).waitFor();
-  assert.equal(await page.locator('footer').textContent(), 'Version v2.0.3');
-  assert.equal(await page.getByText('Version v2.0.3', { exact: true }).count(), 1);
+  assert.equal(await page.locator('footer').textContent(), 'Version v2.0.4');
+  assert.equal(await page.getByText('Version v2.0.4', { exact: true }).count(), 1);
   assert.ok(((await page.locator('section[aria-label="認証デバッグ情報"] pre').textContent()) ?? '').includes('Auth State: not-configured'));
   const settings = `${out}/settings.png`;
   await page.screenshot({ path: settings, fullPage: true });
@@ -52,7 +52,7 @@ try {
   await pwa.reload({ waitUntil: 'load' });
   await pwa.getByRole('heading', { name: 'サーフポイントナビ', exact: true }).waitFor();
   const cacheEvidence = await pwa.evaluate(async () => {
-    const cache = await caches.open('ssn-cache-v2.0.3');
+    const cache = await caches.open('ssn-cache-v2.0.4');
     return (await cache.keys()).map((r) => r.url);
   });
   assert(cacheEvidence.some((url) => new URL(url).pathname === '/'));
@@ -63,5 +63,5 @@ try {
   await pwa.getByRole('heading', { name: 'サーフポイントナビ', exact: true }).waitFor();
   assert.equal(await pwa.getByRole('checkbox').count(), 4);
   await pwaContext.close();
-  console.log(JSON.stringify({ mode: 'production-dist-unconfigured', observed: ['Built JavaScript modules load without runtime errors', 'Four source switches present', 'Settings and footer display Version v2.0.3 once per screen', 'Guest can open standard management', 'Management add opens authenticated registration', 'Guest submit disabled', 'Service worker ssn-cache-v2.0.3 cached same-origin shell/assets only; no auth-code URL or external API response', 'Installed worker reloads built application shell while browser offline'], screenshots: [home, settings, manage], cacheEvidence }, null, 2));
+  console.log(JSON.stringify({ mode: 'production-dist-unconfigured', observed: ['Built JavaScript modules load without runtime errors', 'Four source switches present', 'Settings and footer display Version v2.0.4 once per screen', 'Guest can open standard management', 'Management add opens authenticated registration', 'Guest submit disabled', 'Service worker ssn-cache-v2.0.4 cached same-origin shell/assets only; no auth-code URL or external API response', 'Installed worker reloads built application shell while browser offline'], screenshots: [home, settings, manage], cacheEvidence }, null, 2));
 } finally { await browser?.close(); child.kill('SIGTERM'); }
