@@ -23,6 +23,22 @@ export interface RegisterInput {
 
 type Coord = { lat: number; lon: number };
 
+/**
+ * v2.1.0: 登録方法を3方式から選択できる。
+ * - gps: 現在地GPS（navigator.geolocation・デフォルト・最も成功率が高い）
+ * - photo: 写真EXIF（既存機能・v2.0.5の多段フォールバック抽出を維持）
+ * - map: 地図タップ（端末・形式に依存しない確実な代替入力）
+ */
+type RegMethod = 'gps' | 'photo' | 'map';
+/** 座標の取得元。登録方法の切替・修正で上書きされる。 */
+type GpsFrom = 'gps' | 'exif' | 'map' | null;
+
+const METHOD_LABEL: Record<RegMethod, string> = {
+  gps: '📍 現在地から登録（推奨）',
+  photo: '📷 写真から登録',
+  map: '🗺 地図から登録',
+};
+
 /** 選択位置マーカー */
 function pickIcon(): L.DivIcon {
   return L.divIcon({
@@ -33,7 +49,7 @@ function pickIcon(): L.DivIcon {
   });
 }
 
-/** 地図タップで緯度経度を取得(GPS未取得時の代替入力) */
+/** 地図タップで緯度経度を取得(地図からの登録・全方式共通の位置修正) */
 function ClickPicker({ onPick }: { onPick: (c: Coord) => void }) {
   useMapEvents({
     click(e: L.LeafletMouseEvent) {
@@ -57,9 +73,12 @@ export function RegisterScreen({ points, onSave, cloud }: {
   onSave: (input: RegisterInput) => Promise<unknown>;
   cloud: CloudState;
 }) {
+  const [method, setMethod] = useState<RegMethod>('gps'); // v2.1.0: デフォルトは「現在地から登録」
+  const [locating, setLocating] = useState(false); // 現在地取得中
+  const [geoError, setGeoError] = useState(false); // 現在地取得失敗
   const [photoName, setPhotoName] = useState('');
   const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [gpsFrom, setGpsFrom] = useState<'exif' | 'map' | null>(null);
+  const [gpsFrom, setGpsFrom] = useState<GpsFrom>(null);
   const [coord, setCoord] = useState<Coord | null>(null);
   const [busy, setBusy] = useState(false);
   const [gpsWarn, setGpsWarn] = useState(false);
@@ -90,8 +109,36 @@ export function RegisterScreen({ points, onSave, cloud }: {
 
   const pickCoord = (c: Coord) => {
     setCoord(c);
-    setGpsFrom('map');
+    setGpsFrom('map'); // 地図タップは全方式で共通の「位置修正」としても働く
     setGpsWarn(false);
+    setGeoError(false);
+  };
+
+  /** v2.1.0 ①: 現在地GPSを取得して座標へ反映 */
+  const locate = () => {
+    if (locating) return;
+    if (!('geolocation' in navigator)) { setGeoError(true); return; }
+    setLocating(true);
+    setGeoError(false);
+    setDone(false);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false);
+        setCoord({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+        setGpsFrom('gps');
+        setGpsWarn(false);
+        setExifDebug(null);
+      },
+      () => { setLocating(false); setGeoError(true); },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
+    );
+  };
+
+  /** 登録方法の切替。座標は保持し、方式固有のエラー表示のみ初期化する。 */
+  const switchMethod = (next: RegMethod) => {
+    setMethod(next);
+    setGeoError(false);
+    setDone(false);
   };
 
   const reset = () => {
@@ -101,6 +148,8 @@ export function RegisterScreen({ points, onSave, cloud }: {
     setGpsFrom(null);
     setCoord(null);
     setGpsWarn(false);
+    setGeoError(false);
+    setExifDebug(null);
     setName('');
     setRegion('');
     setPrefecture('');
@@ -138,7 +187,7 @@ export function RegisterScreen({ points, onSave, cloud }: {
     }
   };
 
-  const canSubmit = !!cloud.user && !busy && !saving && name.trim() !== '' && region !== '' && prefecture !== '' && coord != null;
+  const canSubmit = !!cloud.user && !busy && !saving && !locating && name.trim() !== '' && region !== '' && prefecture !== '' && coord != null;
 
   const submit = async () => {
     if (!canSubmit || !coord || saveLock.current) return;
@@ -160,7 +209,7 @@ export function RegisterScreen({ points, onSave, cloud }: {
         <p className="text-[10px] tracking-[0.25em] text-foam-200/80 font-display font-bold">REGISTER</p>
         <h1 className="text-2xl font-black mt-1">ポイント登録</h1>
         <p className="text-xs text-foam-200/90 mt-2 leading-relaxed">
-          写真のEXIFGPS情報から緯度経度を取得します。写真自体は保存されず、位置の取得だけに使います。
+          現在地・写真・地図の3つの方法で位置を指定できます。写真自体は保存されず、位置の取得だけに使います。
         </p>
       </header>
 
@@ -175,61 +224,116 @@ export function RegisterScreen({ points, onSave, cloud }: {
           </section>
         )}
 
-        {/* 1. 写真選択 */}
+        {/* 1. 登録方法 */}
         <section className="bg-white rounded-2xl border border-sand-300/60 shadow-sm p-4 space-y-3">
-          <h2 className="font-bold text-sm text-ocean-950">1. 写真を選択（任意）</h2>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            id="photo-input"
-            onChange={(e) => handleFile(e.target.files?.[0])}
-          />
-          <label
-            htmlFor="photo-input"
-            className="flex items-center justify-center gap-2 w-full border-2 border-dashed border-sand-300 rounded-xl py-5 text-sm font-bold text-ocean-800 cursor-pointer active:bg-sand-50"
-          >
-            <IconCamera className="w-5 h-5" />
-            {photoName ? '写真を変更する' : '写真を選択(カメラ撮影でもOK)'}
-          </label>
-          {photoUrl && (
-            <div className="flex items-center gap-3">
-              <img src={photoUrl} alt="選択した写真" className="w-16 h-16 rounded-xl object-cover border border-sand-300" />
-              <p className="text-[11px] text-neutral-400 truncate flex-1">
-                {photoName}
-                <span className="block">登録時に写真は破棄されます(保存されません)</span>
-              </p>
+          <h2 className="font-bold text-sm text-ocean-950">1. 登録方法</h2>
+          <div role="radiogroup" aria-label="登録方法" className="space-y-2">
+            {(Object.keys(METHOD_LABEL) as RegMethod[]).map((m) => (
+              <label
+                key={m}
+                className={`flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-sm font-bold cursor-pointer ${
+                  method === m ? 'border-ocean-700 bg-ocean-700/5 text-ocean-950' : 'border-sand-300 text-neutral-500'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="reg-method"
+                  value={m}
+                  checked={method === m}
+                  onChange={() => switchMethod(m)}
+                  className="accent-ocean-800 w-4 h-4"
+                />
+                {METHOD_LABEL[m]}
+              </label>
+            ))}
+          </div>
+
+          {/* ① 現在地から登録 */}
+          {method === 'gps' && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={locate}
+                disabled={locating}
+                className="w-full rounded-xl bg-ocean-900 text-white py-3 text-sm font-bold active:scale-[0.99] disabled:opacity-70"
+              >
+                {locating ? '現在地を取得中…' : '📍 現在地を取得'}
+              </button>
+              {locating && <p className="text-xs text-neutral-500">GPSの信号を待っています。屋外では数秒で取れます。</p>}
+              {geoError && (
+                <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
+                  位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。
+                </p>
+              )}
+              {gpsFrom === 'gps' && coord && !geoError && (
+                <p className="text-xs font-bold text-lagoon-600 bg-lagoon-500/10 rounded-xl px-3 py-2.5">
+                  現在地のGPSから位置を取得しました
+                </p>
+              )}
             </div>
           )}
-          {busy && <p className="text-xs text-neutral-500">EXIFを読み込み中…</p>}
-          {gpsWarn && exifDebug && (
-            <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
-              GPS情報検出失敗<br />
-              ファイル形式: {exifDebug.fileType}<br />
-              EXIF取得: {exifDebug.status === 'read-failed' ? '失敗' : '成功'}<br />
-              GPS座標: 未検出
-              {exifDebug.status === 'exif-no-gps' && (
-                <span className="block font-normal text-neutral-500">この写真にはGPS情報が含まれていません。LINE・スクリーンショット経由の画像はEXIFが削除されます。カメラで撮影した元画像をお試しください。</span>
+
+          {/* ② 写真から登録（既存機能を維持） */}
+          {method === 'photo' && (
+            <div className="space-y-3">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                id="photo-input"
+                onChange={(e) => handleFile(e.target.files?.[0])}
+              />
+              <label
+                htmlFor="photo-input"
+                className="flex items-center justify-center gap-2 w-full border-2 border-dashed border-sand-300 rounded-xl py-5 text-sm font-bold text-ocean-800 cursor-pointer active:bg-sand-50"
+              >
+                <IconCamera className="w-5 h-5" />
+                📷 {photoName ? '写真を変更する' : '写真を選択(カメラ撮影でもOK)'}
+              </label>
+              {photoUrl && (
+                <div className="flex items-center gap-3">
+                  <img src={photoUrl} alt="選択した写真" className="w-16 h-16 rounded-xl object-cover border border-sand-300" />
+                  <p className="text-[11px] text-neutral-400 truncate flex-1">
+                    {photoName}
+                    <span className="block">登録時に写真は破棄されます(保存されません)</span>
+                  </p>
+                </div>
               )}
-              {exifDebug.status === 'read-failed' && (
-                <span className="block font-normal text-neutral-500">この形式のEXIF解析に失敗しました（HEIC等）。端末設定で「互換性のある形式」のJPEGに変換してからお試しください。</span>
+              {busy && <p className="text-xs text-neutral-500">EXIFを読み込み中…</p>}
+              {gpsWarn && exifDebug && (
+                <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
+                  EXIFからGPS情報を取得できませんでした。<br />
+                  GPS情報検出失敗<br />
+                  ファイル形式: {exifDebug.fileType}<br />
+                  EXIF取得: {exifDebug.status === 'read-failed' ? '失敗' : '成功'}<br />
+                  GPS座標: 未検出
+                  {exifDebug.status === 'exif-no-gps' && (
+                    <span className="block font-normal text-neutral-500">この写真にはGPS情報が含まれていません。LINE・スクリーンショット経由の画像はEXIFが削除されます。カメラで撮影した元画像をお試しください。</span>
+                  )}
+                  {exifDebug.status === 'read-failed' && (
+                    <span className="block font-normal text-neutral-500">この形式のEXIF解析に失敗しました（HEIC等）。端末設定で「互換性のある形式」のJPEGに変換してからお試しください。</span>
+                  )}
+                  <span className="block font-normal text-neutral-500">「📍 現在地から登録」または「🗺 地図から登録」でも位置を指定できます。</span>
+                </p>
               )}
-            </p>
+              {gpsFrom === 'exif' && coord && (
+                <p className="text-xs font-bold text-lagoon-600 bg-lagoon-500/10 rounded-xl px-3 py-2.5">
+                  写真のEXIFから位置を取得しました
+                </p>
+              )}
+            </div>
           )}
-          {gpsFrom === 'exif' && coord && (
-            <p className="text-xs font-bold text-lagoon-600 bg-lagoon-500/10 rounded-xl px-3 py-2.5">
-              写真のEXIFから位置を取得しました
-            </p>
-          )}
-          {gpsFrom === 'map' && coord && (
-            <p className="text-xs text-neutral-500 px-1">
-              地図で選択した位置: {coord.lat.toFixed(5)}, {coord.lon.toFixed(5)}
+
+          {/* ③ 地図から登録 */}
+          {method === 'map' && (
+            <p className="text-xs text-neutral-600 bg-sand-100/70 rounded-xl px-3 py-2.5 leading-relaxed">
+              下の地図をタップすると、タップした地点の緯度経度を取得してマーカーを置きます。
             </p>
           )}
         </section>
 
-        {/* 2. 地図確認(GPS取得 or タップ選択) */}
+        {/* 2. 地図確認(共通ロジック: 現在地 / EXIF / タップ のいずれの座標もここに表示) */}
         <section className="bg-white rounded-2xl border border-sand-300/60 shadow-sm p-4 space-y-3">
           <h2 className="font-bold text-sm text-ocean-950">
             2. 位置の確認
@@ -246,25 +350,36 @@ export function RegisterScreen({ points, onSave, cloud }: {
               {coord && <Marker position={[coord.lat, coord.lon]} icon={pickIcon()} />}
             </MapContainer>
           </div>
-          {coord == null && (
-            <p className="text-[11px] text-neutral-400">位置が未選択です。写真からGPSを取るか、地図をタップしてください。</p>
+          {coord == null ? (
+            <p className="text-[11px] font-bold text-coral-500">地図上で地点を選択してください。</p>
+          ) : (
+            <p className="text-xs font-bold text-ocean-950 font-mono">
+              {`Latitude: ${coord.lat.toFixed(6)}  Longitude: ${coord.lon.toFixed(6)}`}
+            </p>
           )}
-          {/* v2.0.5: 一時的なEXIF診断表示。原因特定後、次版で削除可能。 */}
-          <div className="rounded-xl bg-sand-100/70 p-2 font-mono text-[11px] leading-relaxed text-neutral-700" aria-label="EXIF診断表示">
-            <p className="font-sans font-bold text-neutral-500">EXIF Debug</p>
-            {exifDebug ? (<>
-              <p>File: {photoName || '—'}</p>
-              <p>File Type: {exifDebug.fileType}</p>
-              <p>Latitude: {exifDebug.lat === null ? '—' : exifDebug.lat.toFixed(6)}</p>
-              <p>Longitude: {exifDebug.lon === null ? '—' : exifDebug.lon.toFixed(6)}</p>
-              <p>GPS Source: {exifDebug.source}</p>
-              <p>Detection: {exifDebug.status === 'success' ? 'SUCCESS' : exifDebug.status === 'exif-no-gps' ? 'FAIL（EXIF取得成功・GPS未検出）' : 'FAIL（EXIF読取失敗）'}</p>
-              <p>Map Center: {center[0].toFixed(5)} / {center[1].toFixed(5)}</p>
-              <p>Marker: {coord ? 'OK' : 'なし（座標未確定）'}</p>
-            </>) : (
-              <p>写真を選択するとEXIF取得結果を表示します。</p>
-            )}
-          </div>
+          {gpsFrom === 'map' && coord && (
+            <p className="text-xs text-neutral-500 px-1">
+              地図で選択した位置: {coord.lat.toFixed(5)}, {coord.lon.toFixed(5)}
+            </p>
+          )}
+          {/* v2.0.5: 一時的なEXIF診断表示。写真からの登録時にのみ表示する。 */}
+          {method === 'photo' && (
+            <div className="rounded-xl bg-sand-100/70 p-2 font-mono text-[11px] leading-relaxed text-neutral-700" aria-label="EXIF診断表示">
+              <p className="font-sans font-bold text-neutral-500">EXIF Debug</p>
+              {exifDebug ? (<>
+                <p>File: {photoName || '—'}</p>
+                <p>File Type: {exifDebug.fileType}</p>
+                <p>Latitude: {exifDebug.lat === null ? '—' : exifDebug.lat.toFixed(6)}</p>
+                <p>Longitude: {exifDebug.lon === null ? '—' : exifDebug.lon.toFixed(6)}</p>
+                <p>GPS Source: {exifDebug.source}</p>
+                <p>Detection: {exifDebug.status === 'success' ? 'SUCCESS' : exifDebug.status === 'exif-no-gps' ? 'FAIL（EXIF取得成功・GPS未検出）' : 'FAIL（EXIF読取失敗）'}</p>
+                <p>Map Center: {center[0].toFixed(5)} / {center[1].toFixed(5)}</p>
+                <p>Marker: {coord ? 'OK' : 'なし（座標未確定）'}</p>
+              </>) : (
+                <p>写真を選択するとEXIF取得結果を表示します。</p>
+              )}
+            </div>
+          )}
           {nearby.length > 0 && (
             <p className="text-[11px] font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
               ⚠ 既存ポイントの可能性があります: {nearby.map((n) => `${n.name}(${fmtKm(n.km)})`).join('・')}
@@ -346,7 +461,7 @@ export function RegisterScreen({ points, onSave, cloud }: {
         </button>
 
         <p className="text-[10px] text-neutral-400 leading-relaxed px-1">
-          ポイント情報のみSupabaseへ保存します。写真は端末内でEXIFを解析し、登録後にプレビューを破棄します。画像データは送信・保存しません。
+          ポイント情報のみSupabaseへ保存します。写真は端末内でEXIFを解析し、登録後にプレビューを破棄します。画像データは送信・保存しません。現在地はブラウザの位置情報機能を使用し、保存するのはポイントの緯度経度のみです。
         </p>
         </fieldset>
       </main>

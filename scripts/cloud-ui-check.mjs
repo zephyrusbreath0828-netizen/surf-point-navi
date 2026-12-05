@@ -326,8 +326,9 @@ async function fillRegister(f, { name = 'browser-map-point', photo = false } = {
   await tab(f.page, '登録');
   await expect(f.page.getByRole('radio', { name: '自分のみ', exact: true })).toBeChecked();
   if (photo) {
+    await f.page.getByRole('radio', { name: /写真から登録/ }).check();
     await f.page.locator('input[type=file]').setInputFiles({ name: 'local-only.png', mimeType: 'image/png', buffer: PNG });
-    await expect(f.page.getByText('GPS情報検出失敗', { exact: false })).toBeVisible();
+    await expect(f.page.getByText('EXIFからGPS情報を取得できませんでした', { exact: false })).toBeVisible();
     await expect(f.page.getByAltText('選択した写真')).toBeVisible();
   }
   const map = f.page.locator('.leaflet-container');
@@ -482,6 +483,7 @@ async function main() {
   await check('photo EXIF GPS plots marker at photo coordinates with debug display', async (f) => {
     await ready(f);
     await tab(f.page, '登録');
+    await f.page.getByRole('radio', { name: /写真から登録/ }).check();
     const logs = [];
     f.page.on('console', (msg) => logs.push(msg.text()));
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.jpg'));
@@ -509,6 +511,31 @@ async function main() {
     await expect(f.page.getByText('GPS座標: 未検出')).toBeVisible();
     await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
     return 'GPS JPEG -> marker at photo coords + Detection SUCCESS + console dump; no-GPS JPEG -> detailed failure; HEIC (EXIF embedded) -> EXIF ok but GPS undetected, detailed guidance shown';
+  });
+
+  await check('current-location method fetches geolocation and plots marker (default method)', async (f) => {
+    await f.context.grantPermissions(['geolocation'], { origin: ORIGIN });
+    await f.context.setGeolocation({ latitude: 33.525123, longitude: 134.288456, accuracy: 10 });
+    await ready(f);
+    await tab(f.page, '登録');
+    // v2.1.0: 現在地から登録がデフォルト選択
+    await expect(f.page.getByRole('radio', { name: /現在地から登録/ })).toBeChecked();
+    await f.page.getByRole('button', { name: '📍 現在地を取得', exact: true }).click();
+    await expect(f.page.getByText('現在地のGPSから位置を取得しました')).toBeVisible();
+    await expect(f.page.locator('.ssn-marker')).toHaveCount(1);
+    await expect(f.page.getByText('Latitude: 33.525123', { exact: false })).toBeVisible();
+    await expect(f.page.getByText('Longitude: 134.288456', { exact: false })).toBeVisible();
+    return 'geolocation mock 33.525123/134.288456 -> success notice + marker + Latitude/Longitude display; method radio defaults to current-location';
+  });
+
+  await check('current-location failure shows permission guidance message', async (f) => {
+    await ready(f);
+    await tab(f.page, '登録');
+    // 権限を拒否した状態（未許可）では Chromium は PERMISSION_DENIED を返す
+    await f.page.getByRole('button', { name: '📍 現在地を取得', exact: true }).click();
+    await expect(f.page.getByText('位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。')).toBeVisible();
+    await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
+    return 'denied geolocation -> "位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。" + no marker';
   });
 
   await check('configured anonymous LoginNotice gates mypoints and registration', async (f) => {
@@ -845,8 +872,8 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.0.5');
-    await expect(f.page.getByText('Version v2.0.5', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.1.0');
+    await expect(f.page.getByText('Version v2.1.0', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
     return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.5';
   }, { legacy: true });
