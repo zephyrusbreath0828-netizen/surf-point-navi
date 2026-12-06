@@ -73,7 +73,7 @@ function model(options = {}) {
       { id: '20000000-0000-4000-8000-000000000003', user_id: D, friend_id: A, status: 'accepted', created_at: AT },
     ],
     profiles: [A, B, C, D, E].map((id, i) => ({ id, display_name: ['テスト利用者A', '申請先B', '受信利用者C', '友人D', '検索利用者E'][i] })),
-    requests: [], unexpected: [], uploads: [], pageErrors: [], forecastCalls: 0, marineCalls: 0, tiles: 0, oauth: [], failInsert: false, insertDelay: 0, tokenGate: null, ...options,
+    requests: [], unexpected: [], uploads: [], pageErrors: [], forecastCalls: 0, marineCalls: 0, tiles: 0, oauth: [], failInsert: false, insertDelay: 0, tokenGate: null, revgeoCalls: [], revgeoFail: false, revgeoPrefecture: null, ...options,
   };
 }
 function deferred() {
@@ -127,6 +127,13 @@ async function installRoutes(context, m) {
     if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
       // Deliberate local-font fallback; do not fetch Google-hosted fonts.
       return route.fulfill({ status: 200, contentType: 'text/css', body: '/* external fonts disabled in offline regression */' });
+    }
+    // v2.1.1: Nominatim逆ジオコーディングのモック（既定は徳島県を返す）
+    if (url.hostname === 'nominatim.openstreetmap.org' && url.pathname === '/reverse') {
+      m.revgeoCalls.push(`${url.searchParams.get('lat')},${url.searchParams.get('lon')}`);
+      if (m.revgeoFail) return json({ message: 'Nominatim unavailable' }, 500);
+      const prefecture = m.revgeoPrefecture ?? '徳島県';
+      return json({ place_id: 1, lat: url.searchParams.get('lat'), lon: url.searchParams.get('lon'), address: { state: prefecture, country: '日本', country_code: 'jp' } });
     }
     if (url.hostname === 'tile.openstreetmap.org' || url.hostname.endsWith('.tile.openstreetmap.org')) {
       m.tiles++;
@@ -525,7 +532,42 @@ async function main() {
     await expect(f.page.locator('.ssn-marker')).toHaveCount(1);
     await expect(f.page.getByText('Latitude: 33.525123', { exact: false })).toBeVisible();
     await expect(f.page.getByText('Longitude: 134.288456', { exact: false })).toBeVisible();
-    return 'geolocation mock 33.525123/134.288456 -> success notice + marker + Latitude/Longitude display; method radio defaults to current-location';
+    // v2.1.1: 逆ジオコーディングで都道府県・地方区分が自動入力される
+    await expect.poll(() => f.m.revgeoCalls.length).toBe(1);
+    await expect(f.page.getByText('GPS取得成功 都道府県 徳島県 地方区分 四国 を自動設定しました。')).toBeVisible();
+    await expect(f.page.getByRole('combobox', { name: /^地方区分/ })).toHaveValue('japan-shikoku');
+    await expect(f.page.getByRole('combobox', { name: /^都道府県/ })).toHaveValue('徳島県');
+    return 'geolocation mock 33.525123/134.288456 -> success notice + marker + reverse-geocoded 徳島県/四国 auto-filled; method radio defaults to current-location';
+  });
+
+  await check('reverse geocoding failure keeps manual prefecture entry (photo flow)', async (f) => {
+    await ready(f);
+    await tab(f.page, '登録');
+    await f.page.getByRole('radio', { name: /写真から登録/ }).check();
+    // Nominatimを500で落とす → 手入力を案内し、フォームは初期のまま
+    await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.jpg'));
+    await expect(f.page.getByText('逆ジオコーディングに失敗しました。都道府県を手入力してください')).toBeVisible();
+    await expect(f.page.getByRole('combobox', { name: /^地方区分/ })).toHaveValue('');
+    await expect(f.page.getByRole('combobox', { name: /^都道府県/ })).toHaveValue('');
+    // ユーザーは手入力で登録可能（既存機能の維持）
+    await f.page.getByLabel('ポイント名(必須)', { exact: true }).fill('manual-entry-point');
+    await f.page.getByRole('combobox', { name: /^地方区分/ }).selectOption('japan-shikoku');
+    await f.page.getByRole('combobox', { name: /^都道府県/ }).selectOption('高知県');
+    await expect(f.page.getByRole('button', { name: 'この位置でポイントを登録', exact: true })).toBeEnabled();
+    return 'Nominatim 500 -> guidance notice + empty prefecture/region, manual selection enables submit (photo EXIF coords)';
+  }, { revgeoFail: true });
+
+  await check('map tap reverse-geocodes the tapped point (method 3)', async (f) => {
+    await ready(f);
+    await tab(f.page, '登録');
+    await f.page.getByRole('radio', { name: /地図から登録/ }).check();
+    const map = f.page.locator('.leaflet-container');
+    await expect(map).toBeVisible();
+    await map.click({ position: { x: 175, y: 90 } });
+    await expect(f.page.locator('.ssn-marker')).toHaveCount(1);
+    await expect(f.page.getByText('GPS取得成功 都道府県 徳島県 地方区分 四国 を自動設定しました。')).toBeVisible();
+    await expect(f.page.getByRole('combobox', { name: /^都道府県/ })).toHaveValue('徳島県');
+    return 'map tap -> marker + reverse-geocoded 徳島県/四国 auto-filled (method: 地図から登録)';
   });
 
   await check('current-location failure shows permission guidance message', async (f) => {
@@ -872,8 +914,8 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.1.0');
-    await expect(f.page.getByText('Version v2.1.0', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.1.1');
+    await expect(f.page.getByText('Version v2.1.1', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
     return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.5';
   }, { legacy: true });

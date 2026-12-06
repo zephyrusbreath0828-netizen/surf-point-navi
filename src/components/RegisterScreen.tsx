@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, Marker, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import { extractExifGps, type ExifGpsResult } from '../lib/exifGps.ts';
+import { reverseGeocode } from '../lib/revgeo.ts';
 import { REGIONS, prefsForRegion } from '../lib/regions.ts';
 import { haversineKm, fmtKm } from '../lib/distance.ts';
 import { SHIKOKU_CENTER } from './MapScreen.tsx';
@@ -95,6 +96,10 @@ export function RegisterScreen({ points, onSave, cloud }: {
   const fileRef = useRef<HTMLInputElement>(null);
   const fileSequence = useRef(0);
   const saveLock = useRef(false);
+  // v2.1.1: 逆ジオコーディング。座標が確定したら3方式共通で県・地方を自動入力する。
+  const [filling, setFilling] = useState(false); // 逆ジオコーディング中
+  const [fillNotice, setFillNotice] = useState<{ kind: 'ok' | 'fail'; text: string } | null>(null);
+  const revgeoSeq = useRef(0); // 古い応答の反映を防ぐ
   useEffect(() => () => { fileSequence.current++; }, []);
   useEffect(() => () => { if (photoUrl) URL.revokeObjectURL(photoUrl); }, [photoUrl]);
 
@@ -107,11 +112,31 @@ export function RegisterScreen({ points, onSave, cloud }: {
       .slice(0, 3);
   }, [coord, points]);
 
+  /** v2.1.1: 座標から都道府県・地方区分を逆ジオコーディングし、フォームへ自動入力する。
+   *  失敗時は手入力を案内する。ユーザーは自動入力後もプルダウンで修正可能。 */
+  const autoFill = async (c: Coord) => {
+    const seq = ++revgeoSeq.current;
+    setFillNotice(null);
+    setFilling(true);
+    const r = await reverseGeocode(c.lat, c.lon);
+    if (seq !== revgeoSeq.current) return;
+    setFilling(false);
+    if (r.ok) {
+      const regionLabel = REGIONS.find((x) => x.id === r.regionId)?.label ?? r.regionId;
+      setRegion(r.regionId);
+      setPrefecture(r.prefecture);
+      setFillNotice({ kind: 'ok', text: `GPS取得成功 都道府県 ${r.prefecture} 地方区分 ${regionLabel} を自動設定しました。` });
+    } else {
+      setFillNotice({ kind: 'fail', text: '逆ジオコーディングに失敗しました。都道府県を手入力してください' });
+    }
+  };
+
   const pickCoord = (c: Coord) => {
     setCoord(c);
     setGpsFrom('map'); // 地図タップは全方式で共通の「位置修正」としても働く
     setGpsWarn(false);
     setGeoError(false);
+    void autoFill(c); // ③ 地図から登録: タップ地点から県・地方を自動入力
   };
 
   /** v2.1.0 ①: 現在地GPSを取得して座標へ反映 */
@@ -128,6 +153,7 @@ export function RegisterScreen({ points, onSave, cloud }: {
         setGpsFrom('gps');
         setGpsWarn(false);
         setExifDebug(null);
+        void autoFill({ lat: pos.coords.latitude, lon: pos.coords.longitude }); // ① 現在地: 県・地方を自動入力
       },
       () => { setLocating(false); setGeoError(true); },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 },
@@ -155,6 +181,7 @@ export function RegisterScreen({ points, onSave, cloud }: {
     setPrefecture('');
     setComment('');
     setVisibility('private');
+    setFillNotice(null);
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -178,6 +205,7 @@ export function RegisterScreen({ points, onSave, cloud }: {
       if (result.status === 'success' && result.lat != null && result.lon != null) {
         setCoord({ lat: result.lat, lon: result.lon });
         setGpsFrom('exif');
+        void autoFill({ lat: result.lat, lon: result.lon }); // ② 写真: EXIF座標から県・地方を自動入力
       } else {
         setGpsFrom(null);
         setGpsWarn(true);
@@ -391,6 +419,14 @@ export function RegisterScreen({ points, onSave, cloud }: {
         {/* 3. ポイント情報入力 */}
         <section className="bg-white rounded-2xl border border-sand-300/60 shadow-sm p-4 space-y-3">
           <h2 className="font-bold text-sm text-ocean-950">3. ポイント情報</h2>
+          {filling && (
+            <p className="text-[11px] text-neutral-500 px-1">位置から都道府県・地方区分を判定中…</p>
+          )}
+          {fillNotice && (
+            <p className={`text-xs font-bold rounded-xl px-3 py-2.5 leading-relaxed ${fillNotice.kind === 'ok' ? 'text-lagoon-600 bg-lagoon-500/10' : 'text-coral-500 bg-coral-500/10'}`}>
+              {fillNotice.text}
+            </p>
+          )}
           <label className="block">
             <span className="block text-[10px] font-bold text-neutral-400 mb-0.5">ポイント名(必須)</span>
             <input
