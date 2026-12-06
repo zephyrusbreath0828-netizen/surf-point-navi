@@ -40,6 +40,14 @@ const METHOD_LABEL: Record<RegMethod, string> = {
   map: '🗺 地図から登録',
 };
 
+/**
+ * v2.1.3: 調査用デバッグ表示の切替フラグ。
+ * - false（通常ユーザー）: EXIF Debug・Reverse Geocode Debug・詳細エラー解析を一切表示しない。
+ * - true: 全診断表示を復帰させる（将来のトラブル調査用・内部処理は常に維持）。
+ * - URLに ?debug を付けても一時的に表示できる（不具合報告時の調査に使用）。
+ */
+const DEBUG_MODE = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('debug');
+
 /** 選択位置マーカー */
 function pickIcon(): L.DivIcon {
   return L.divIcon({
@@ -287,7 +295,13 @@ export function RegisterScreen({ points, onSave, cloud }: {
                 {locating ? '現在地を取得中…' : '📍 現在地を取得'}
               </button>
               {locating && <p className="text-xs text-neutral-500">GPSの信号を待っています。屋外では数秒で取れます。</p>}
-              {geoError && (
+              {geoError && !DEBUG_MODE && (
+                <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
+                  位置情報の取得に失敗しました
+                  <span className="block font-normal text-neutral-500">端末の位置情報を許可すると、都道府県・地方区分も自動で設定されます。</span>
+                </p>
+              )}
+              {geoError && DEBUG_MODE && (
                 <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
                   位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。
                 </p>
@@ -328,7 +342,13 @@ export function RegisterScreen({ points, onSave, cloud }: {
                 </div>
               )}
               {busy && <p className="text-xs text-neutral-500">EXIFを読み込み中…</p>}
-              {gpsWarn && exifDebug && (
+              {gpsWarn && exifDebug && !DEBUG_MODE && (
+                <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
+                  GPS情報を取得できませんでした
+                  <span className="block font-normal text-neutral-500">「📍 現在地から登録」または「🗺 地図から登録」でも位置を指定できます。</span>
+                </p>
+              )}
+              {gpsWarn && exifDebug && DEBUG_MODE && (
                 <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
                   EXIFからGPS情報を取得できませんでした。<br />
                   GPS情報検出失敗<br />
@@ -389,8 +409,8 @@ export function RegisterScreen({ points, onSave, cloud }: {
               地図で選択した位置: {coord.lat.toFixed(5)}, {coord.lon.toFixed(5)}
             </p>
           )}
-          {/* v2.1.2: 逆ジオコーディングの診断表示（全方式共通・試行後に表示） */}
-          {revgeo && (
+          {/* v2.1.2: 逆ジオコーディングの診断表示（DEBUG_MODE時のみ・内部処理は常時維持） */}
+          {DEBUG_MODE && revgeo && (
             <div className="rounded-xl bg-sand-100/70 p-2 font-mono text-[11px] leading-relaxed text-neutral-700" aria-label="Reverse Geocode診断表示">
               <p className="font-sans font-bold text-neutral-500">Reverse Geocode Debug</p>
               <p>Latitude: {coord ? coord.lat.toFixed(6) : '—'}</p>
@@ -404,8 +424,8 @@ export function RegisterScreen({ points, onSave, cloud }: {
               <p>Reason: {revgeo.debug.reason ?? '—'}</p>
             </div>
           )}
-          {/* v2.0.5: 一時的なEXIF診断表示。写真からの登録時にのみ表示する。 */}
-          {method === 'photo' && (
+          {/* v2.0.5: EXIF診断表示（DEBUG_MODE時のみ・内部処理は常時維持）。 */}
+          {DEBUG_MODE && method === 'photo' && (
             <div className="rounded-xl bg-sand-100/70 p-2 font-mono text-[11px] leading-relaxed text-neutral-700" aria-label="EXIF診断表示">
               <p className="font-sans font-bold text-neutral-500">EXIF Debug</p>
               {exifDebug ? (<>
@@ -439,10 +459,16 @@ export function RegisterScreen({ points, onSave, cloud }: {
           {revgeo?.ok && revgeo.prefecture && revgeo.regionId && (
             <p className="text-xs font-bold text-lagoon-600 bg-lagoon-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
               GPS取得成功 都道府県 {revgeo.prefecture} 地方区分 {REGIONS.find((x) => x.id === revgeo.regionId)?.label} を自動設定しました。
-              <span className="block font-normal text-neutral-500">判定方法: {revgeo.debug.source === 'nominatim' ? 'Nominatim（逆ジオコーディングAPI）' : '都道府県境界判定フォールバック'}。プルダウンで修正できます。</span>
+              {DEBUG_MODE && <span className="block font-normal text-neutral-500">判定方法: {revgeo.debug.source === 'nominatim' ? 'Nominatim（逆ジオコーディングAPI）' : '都道府県境界判定フォールバック'}。プルダウンで修正できます。</span>}
+              {!DEBUG_MODE && <span className="block font-normal text-neutral-500">プルダウンで修正できます。</span>}
             </p>
           )}
-          {revgeo && !revgeo.ok && (
+          {revgeo && !revgeo.ok && !DEBUG_MODE && (
+            <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
+              都道府県を自動判定できませんでした。手動で選択してください。
+            </p>
+          )}
+          {revgeo && !revgeo.ok && DEBUG_MODE && (
             <p className="text-xs font-bold text-coral-500 bg-coral-500/10 rounded-xl px-3 py-2.5 leading-relaxed">
               逆ジオコーディング失敗<br />
               HTTP Status: {revgeo.debug.httpStatus ?? '—（未到達）'}<br />

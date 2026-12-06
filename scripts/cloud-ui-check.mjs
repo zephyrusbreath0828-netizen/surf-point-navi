@@ -335,7 +335,7 @@ async function fillRegister(f, { name = 'browser-map-point', photo = false } = {
   if (photo) {
     await f.page.getByRole('radio', { name: /写真から登録/ }).check();
     await f.page.locator('input[type=file]').setInputFiles({ name: 'local-only.png', mimeType: 'image/png', buffer: PNG });
-    await expect(f.page.getByText('EXIFからGPS情報を取得できませんでした', { exact: false })).toBeVisible();
+    await expect(f.page.getByText('GPS情報を取得できませんでした', { exact: false })).toBeVisible();
     await expect(f.page.getByAltText('選択した写真')).toBeVisible();
   }
   const map = f.page.locator('.leaflet-container');
@@ -487,7 +487,7 @@ async function main() {
     return 'expired fake JWT held at /auth/v1/token: loading -> account A';
   }, { expired: true, tokenGate: deferred() });
 
-  await check('photo EXIF GPS plots marker at photo coordinates with debug display', async (f) => {
+  await check('photo EXIF GPS plots marker at photo coordinates (debug panels hidden for users)', async (f) => {
     await ready(f);
     await tab(f.page, '登録');
     await f.page.getByRole('radio', { name: /写真から登録/ }).check();
@@ -495,29 +495,22 @@ async function main() {
     f.page.on('console', (msg) => logs.push(msg.text()));
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.jpg'));
     await expect(f.page.locator('.ssn-marker')).toHaveCount(1);
-    const debug = f.page.getByLabel('EXIF診断表示');
-    await expect(debug).toContainText('Latitude: 33.525123');
-    await expect(debug).toContainText('Longitude: 134.288456');
-    await expect(debug).toContainText('GPS Source: latitude / longitude');
-    await expect(debug).toContainText('Detection: SUCCESS');
-    await expect(debug).toContainText('Marker: OK');
-    await expect(debug).toContainText('Map Center: 33.52512');
+    await expect(f.page.getByText('写真のEXIFから位置を取得しました')).toBeVisible();
+    await expect(f.page.getByText('GPS取得成功 都道府県 徳島県 地方区分 四国 を自動設定しました。')).toBeVisible();
+    // v2.1.3: 通常表示では調査用パネル・詳細解析を表示しない（内部処理は維持）
+    await expect(f.page.getByLabel('EXIF診断表示')).toHaveCount(0);
+    await expect(f.page.getByLabel('Reverse Geocode診断表示')).toHaveCount(0);
     assert(logs.some((t) => t.includes('[EXIF-GPS]') && t.includes('33.525')), `console log must carry full EXIF dump: ${logs.join(' | ')}`);
-    // GPS無しJPEG: 詳細メッセージ（形式・EXIF取得成功・GPS未検出）＋マーカー無し
+    // GPS無しJPEG: 簡潔な失敗表示のみ＋マーカー無し
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/no-gps-photo.jpg'));
-    await expect(f.page.getByText('GPS情報検出失敗')).toBeVisible();
-    await expect(f.page.getByText('ファイル形式: JPEG(.jpg)')).toBeVisible();
-    await expect(f.page.getByText('EXIF取得: 成功')).toBeVisible();
+    await expect(f.page.getByText('GPS情報を取得できませんでした')).toBeVisible();
+    await expect(f.page.getByText('ファイル形式:', { exact: false })).toHaveCount(0);
     await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
-    // HEIC: EXIF埋め込み済みでもexifrのGPS解析が失敗する実測例（Chromium確認済み）。
-    // フォールバック抽出でもHEIC内のGPS IFDには届かないため、詳細な失敗表示で案内する。
+    // HEIC: 同様に簡潔表示
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.heic'));
-    await expect(f.page.getByText('GPS情報検出失敗')).toBeVisible();
-    await expect(f.page.getByText('ファイル形式: HEIC(.heic)')).toBeVisible();
-    await expect(f.page.getByText('EXIF取得: 成功')).toBeVisible();
-    await expect(f.page.getByText('GPS座標: 未検出')).toBeVisible();
+    await expect(f.page.getByText('GPS情報を取得できませんでした')).toBeVisible();
     await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
-    return 'GPS JPEG -> marker at photo coords + Detection SUCCESS + console dump; no-GPS JPEG -> detailed failure; HEIC (EXIF embedded) -> EXIF ok but GPS undetected, detailed guidance shown';
+    return 'GPS JPEG -> marker + auto-filled 徳島県/四国; no-GPS/HEIC -> concise failure only; EXIF/Reverse Geocode debug panels hidden';
   });
 
   await check('current-location method fetches geolocation and plots marker (default method)', async (f) => {
@@ -546,41 +539,54 @@ async function main() {
     // Nominatimを500で落とす → 都道府県境界判定フォールバック（EXIF座標 33.525/134.288 は海域→最寄り海岸線の高知県へスナップ）
     await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.jpg'));
     await expect(f.page.getByText('GPS取得成功 都道府県 高知県 地方区分 四国 を自動設定しました。')).toBeVisible();
-    await expect(f.page.getByText('判定方法: 都道府県境界判定フォールバック', { exact: false })).toBeVisible();
     await expect(f.page.getByRole('combobox', { name: /^地方区分/ })).toHaveValue('japan-shikoku');
     await expect(f.page.getByRole('combobox', { name: /^都道府県/ })).toHaveValue('高知県');
-    const debug = f.page.getByLabel('Reverse Geocode診断表示');
-    await expect(debug).toContainText('HTTP Status: 500');
-    await expect(debug).toContainText('Source: 境界判定フォールバック');
-    await expect(debug).toContainText('Prefecture Result: 高知県');
+    // v2.1.3: 詳細診断は通常表示では出ない
+    await expect(f.page.getByLabel('Reverse Geocode診断表示')).toHaveCount(0);
     // 県・地方は自動入力済み。ポイント名のみ入力すれば登録可能
     await f.page.getByLabel('ポイント名(必須)', { exact: true }).fill('fallback-auto-point');
     await expect(f.page.getByRole('button', { name: 'この位置でポイントを登録', exact: true })).toBeEnabled();
-    return 'Nominatim 500 -> boundary fallback auto-filled 高知県/四国 from EXIF coords; debug shows HTTP 500 + fallback source; submit enabled';
+    return 'Nominatim 500 -> boundary fallback auto-filled 高知県/四国 from EXIF coords; debug panel hidden; submit enabled';
   }, { revgeoFail: true });
 
-  await check('reverse geocoding failure detail and manual entry for overseas coordinates', async (f) => {
+  await check('reverse geocoding failure shows concise message and manual entry works (overseas coords)', async (f) => {
     await f.context.grantPermissions(['geolocation'], { origin: ORIGIN });
     await f.context.setGeolocation({ latitude: 21.3069, longitude: -157.8583, accuracy: 10 }); // ホノルル
     await ready(f);
     await tab(f.page, '登録');
-    // Nominatimを500で落とす → 境界判定でも日本国外 → 詳細な失敗表示
+    // Nominatimを500で落とす → 境界判定でも日本国外 → 簡潔な失敗表示（詳細は非表示）
     await f.page.getByRole('button', { name: '📍 現在地を取得', exact: true }).click();
-    await expect(f.page.getByText('逆ジオコーディング失敗')).toBeVisible();
-    await expect(f.page.getByText('都道府県を手入力してください')).toBeVisible();
-    const debug = f.page.getByLabel('Reverse Geocode診断表示');
-    await expect(debug).toContainText('HTTP Status: 500');
-    await expect(debug).toContainText('Reason: 日本国外の座標');
-    await expect(debug).toContainText('Reverse Geocode URL: https://nominatim.openstreetmap.org/reverse');
-    await expect(debug).toContainText('Latitude: 21.3069');
-    await expect(debug).toContainText('Longitude: -157.8583');
-    await expect(debug).toContainText('Prefecture Result: —');
+    await expect(f.page.getByText('都道府県を自動判定できませんでした。手動で選択してください。')).toBeVisible();
+    await expect(f.page.getByText('逆ジオコーディング失敗')).toHaveCount(0);
+    await expect(f.page.getByLabel('Reverse Geocode診断表示')).toHaveCount(0);
     // ユーザーは手入力で修正・登録可能
     await f.page.getByLabel('ポイント名(必須)', { exact: true }).fill('manual-overseas');
     await f.page.getByRole('combobox', { name: /^地方区分/ }).selectOption('japan-shikoku');
     await f.page.getByRole('combobox', { name: /^都道府県/ }).selectOption('徳島県');
     await expect(f.page.getByRole('button', { name: 'この位置でポイントを登録', exact: true })).toBeEnabled();
-    return 'overseas coords + Nominatim 500 -> detailed failure (HTTP 500 / 日本国外の座標) + debug panel rows + manual entry enables submit';
+    return 'overseas coords + Nominatim 500 -> concise failure notice + manual entry enables submit (detailed debug hidden)';
+  }, { revgeoFail: true });
+
+  await check('?debug restores the retained diagnostic panels for troubleshooting', async (f) => {
+    await f.page.goto(`${ORIGIN}/?debug`, { waitUntil: 'domcontentloaded' });
+    await ready(f);
+    await tab(f.page, '登録');
+    await f.page.getByRole('radio', { name: /写真から登録/ }).check();
+    await f.page.setInputFiles('#photo-input', resolve('scripts/fixtures/gps-photo.jpg'));
+    // Nominatim 500 → フォールバック成功。DEBUG_MODEでは診断パネルが復帰する
+    await expect(f.page.getByText('GPS取得成功 都道府県 高知県 地方区分 四国 を自動設定しました。')).toBeVisible();
+    await expect(f.page.getByText('判定方法: 都道府県境界判定フォールバック', { exact: false })).toBeVisible();
+    const exifDbg = f.page.getByLabel('EXIF診断表示');
+    await expect(exifDbg).toContainText('Detection: SUCCESS');
+    await expect(exifDbg).toContainText('Map Center: 33.52512');
+    const dbg = f.page.getByLabel('Reverse Geocode診断表示');
+    await expect(dbg).toContainText('Reverse Geocode URL: https://nominatim.openstreetmap.org/reverse');
+    await expect(dbg).toContainText('HTTP Status: 500');
+    await expect(dbg).toContainText('Response JSON: {"message":"Nominatim unavailable"}');
+    await expect(dbg).toContainText('Prefecture Result: 高知県');
+    await expect(dbg).toContainText('Region Result: 四国');
+    await expect(dbg).toContainText('Source: 境界判定フォールバック');
+    return '?debug query -> EXIF Debug + Reverse Geocode Debug panels visible again (fallback success, HTTP 500 recorded)';
   }, { revgeoFail: true });
 
   await check('map tap reverse-geocodes the tapped point (method 3)', async (f) => {
@@ -601,9 +607,10 @@ async function main() {
     await tab(f.page, '登録');
     // 権限を拒否した状態（未許可）では Chromium は PERMISSION_DENIED を返す
     await f.page.getByRole('button', { name: '📍 現在地を取得', exact: true }).click();
-    await expect(f.page.getByText('位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。')).toBeVisible();
+    await expect(f.page.getByText('位置情報の取得に失敗しました')).toBeVisible();
+    await expect(f.page.getByText('位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。')).toHaveCount(0);
     await expect(f.page.locator('.ssn-marker')).toHaveCount(0);
-    return 'denied geolocation -> "位置情報取得に失敗しました。ブラウザの位置情報利用を許可してください。" + no marker';
+    return 'denied geolocation -> concise "位置情報の取得に失敗しました" + no marker (debug detail hidden)';
   });
 
   await check('configured anonymous LoginNotice gates mypoints and registration', async (f) => {
@@ -940,8 +947,8 @@ async function main() {
     assert.deepEqual(saved.ledger, [LEGACY.id]);
     await tab(f.page, '設定・友人');
     await expect(f.page.getByRole('heading', { name: '設定・友人', exact: true })).toBeVisible();
-    await expect(f.page.locator('footer')).toHaveText('Version v2.1.2');
-    await expect(f.page.getByText('Version v2.1.2', { exact: true })).toHaveCount(1);
+    await expect(f.page.locator('footer')).toHaveText('Version v2.1.3');
+    await expect(f.page.getByText('Version v2.1.3', { exact: true })).toHaveCount(1);
     await capture(f.page, 'settings');
     return '0 automatic/cancelled inserts; confirmed exact private insert + UUID; backup intact; ID-only ledger; settings/footer v2.0.5';
   }, { legacy: true });
